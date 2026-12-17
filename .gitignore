@@ -1,0 +1,14 @@
+node_modules
+.next
+next-env.d.ts
+*.tsbuildinfo
+.env*
+# local design references, never deploy
+public/_reference
+
+# IDE configuration
+.idea/
+
+# Internal development files
+AGENTS.md
+phase1-audit.txt
