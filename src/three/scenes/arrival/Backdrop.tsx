@@ -155,8 +155,15 @@ export function Backdrop({ starsInShader = false }: { starsInShader?: boolean })
     const setState = useCallback(
         (t: number) => {
             const u = pass.material.uniforms;
-            spinInto(u.uGeo.value as THREE.Matrix3, wave(t * MOTION.earth.speed, MOTION.earth.surface));
-            spinInto(u.uGeoCloud.value as THREE.Matrix3, wave(t * MOTION.earth.speed, MOTION.earth.cloud));
+            // Continuous rotation, preserving the original Earth's rotation direction.
+            const surfaceDegrees = -(t * MOTION.earth.speed);
+
+// Clouds rotate independently, slightly faster than the surface.
+            const cloudDegrees = -(t * MOTION.earth.speed * 1.4);
+
+            spinInto(u.uGeo.value as THREE.Matrix3, surfaceDegrees);
+            spinInto(u.uGeoCloud.value as THREE.Matrix3, cloudDegrees);
+
             const [r, g, b] = MOTION.atmosphere.scatter;
             (u.uAtm.value as THREE.Vector3).set(1 + wave(t, r), 1 + wave(t, g), 1 + wave(t, b));
             u.uRimG.value = 1 + wave(t, MOTION.atmosphere.rim);
