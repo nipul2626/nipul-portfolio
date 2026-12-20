@@ -4,6 +4,7 @@ import { useLayoutEffect } from "react";
 import { useFrame } from "@react-three/fiber";
 import { MOTION } from "@/config/arrival";
 import { useExperience } from "@/state/experience";
+import { reviewParams } from "./review";
 
 /**
  * The Arrival chapter's shared animation clock. Every animated layer reads `motion.t` (seconds since the chapter was entered),
@@ -50,23 +51,26 @@ export function MotionClock() {
         motion.bands = 0;
         motion.holdPlanet = false;
 
-        const query = new URLSearchParams(window.location.search);
-        const at = query.get("motionTime");
-        if (at !== null && Number.isFinite(Number(at))) {
-            motion.t = Number(at);
-            motion.frozen = true;
-            motion.rate = 1;
-            window.__arrivalMotion = {
-                set: (seconds, planet = true) => {
-                    motion.holdPlanet = !planet;
-                    motion.t = seconds;
-                },
-            };
+        // Review aids exist only in development builds (or a build made with NEXT_PUBLIC_ARRIVAL_REVIEW=1).
+        const query = reviewParams();
+        if (query) {
+            const at = query.get("motionTime");
+            if (at !== null && Number.isFinite(Number(at))) {
+                motion.t = Number(at);
+                motion.frozen = true;
+                motion.rate = 1;
+                window.__arrivalMotion = {
+                    set: (seconds, planet = true) => {
+                        motion.holdPlanet = !planet;
+                        motion.t = seconds;
+                    },
+                };
+            }
+            const speed = Number(query.get("motionSpeed"));
+            if (speed > 0 && Number.isFinite(speed)) motion.speed = Math.min(speed, 600);
+            const bands = Number(query.get("planetBands"));
+            if (bands >= 1 && Number.isFinite(bands)) motion.bands = Math.min(Math.floor(bands), 64);
         }
-        const speed = Number(query.get("motionSpeed"));
-        if (speed > 0 && Number.isFinite(speed)) motion.speed = Math.min(speed, 600);
-        const bands = Number(query.get("planetBands"));
-        if (bands >= 1 && Number.isFinite(bands)) motion.bands = Math.min(Math.floor(bands), 64);
         return () => {
             delete window.__arrivalMotion;
         };
