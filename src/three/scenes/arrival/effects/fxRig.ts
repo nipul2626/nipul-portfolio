@@ -1,5 +1,5 @@
 import * as THREE from "three";
-import { EFFECTS, TERRAIN } from "@/config/arrival";
+import { EFFECTS, INTERACTION, TERRAIN } from "@/config/arrival";
 import { EMITTERS, KNF, KNOTG, NCH, NE, NG, NSTR, PP, STRANDS, chainData, chainLen, guideData, guideHue, hashJS } from "./fxData";
 import { fxBus } from "./fxBus";
 import {
@@ -255,6 +255,9 @@ export class EffectsRig {
 
     // shared uniform objects
     private uT = U(0);
+    /** The cursor as the nebula sees it: x, y (design px), presence 0..1, sigma; and the response strengths (see INTERACTION.nebula). */
+    private uCur = U(new THREE.Vector4(0, 0, 0, INTERACTION.nebula.sigma));
+    private uCurK = U(new THREE.Vector4(INTERACTION.nebula.swirl, INTERACTION.nebula.wobble, INTERACTION.nebula.cloudGain, INTERACTION.nebula.strandGain));
     private uPlanet = U(new THREE.Vector3(EFFECTS.planet.x, EFFECTS.planet.y, EFFECTS.planet.r));
     private base: Uniforms;
 
@@ -329,6 +332,8 @@ export class EffectsRig {
             uView: U(new THREE.Vector4()),
             uRes: U(new THREE.Vector2()),
             uT: this.uT,
+            uCur: this.uCur,
+            uCurK: this.uCurK,
             uPlanet: this.uPlanet,
             uBase: U(colour),
             uDepth: U(depth),
@@ -722,6 +727,27 @@ export class EffectsRig {
     }
 
     /** Redraws the animated textures for clock time `t` (seconds). Cheap to call every frame: nothing happens while the clock stands still. */
+    /**
+     * Feeds the cursor to the nebula. `presence` (0..1, zero for touch, no cursor and reduced motion) builds slowly and fades slower, and the
+     * influence glides after the cursor, so the response is calm and returns on its own to the approved nebula. Call before `update`.
+     */
+    setCursor(x: number, y: number, presence: number, deltaSeconds: number) {
+        const N = INTERACTION.nebula;
+        const c = this.uCur.value;
+        const dt = Math.min(Math.max(deltaSeconds, 0), 0.1);
+        if (c.z === 0 && presence > 0) {
+            c.x = x;
+            c.y = y;
+        }
+        c.z += (presence - c.z) * (1 - Math.exp(-dt * (presence > c.z ? N.in : N.out)));
+        if (presence === 0 && c.z < 1e-3) c.z = 0;
+        if (presence > 0) {
+            const k = 1 - Math.exp(-dt * N.follow);
+            c.x += (x - c.x) * k;
+            c.y += (y - c.y) * k;
+        }
+    }
+
     update(t: number) {
         if (this.disposed) return;
         if (!this.baked) {
