@@ -1,9 +1,11 @@
 "use client";
 
 import { Astronaut } from "./Astronaut";
+import { Effects } from "./effects/Effects";
 import { Backdrop } from "./Backdrop";
 import { Floaters } from "./Floaters";
 import { ArrivalLights, useEnvironments } from "./lighting";
+import { CursorRig, FramingRig, ParallaxLayer } from "./interaction";
 import { MotionClock } from "./motion";
 import { Stars } from "./Stars";
 import { Terrain } from "./Terrain";
@@ -14,10 +16,15 @@ export default function ArrivalScene() {
     return (
         <group name="arrival">
             <MotionClock />
+            <FramingRig />
+            <CursorRig />
             <ArrivalLights />
-            <Backdrop />
-            <Stars />
+            <ParallaxLayer>
+                <Backdrop />
+                <Stars />
+            </ParallaxLayer>
             <Terrain />
+            <Effects />
             <Floaters envMap={env.rock} />
             <Astronaut envMap={env.astronaut} />
         </group>
