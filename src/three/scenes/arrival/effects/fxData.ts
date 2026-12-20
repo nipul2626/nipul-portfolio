@@ -22,6 +22,24 @@ export const GUIDES: Record<string, number[][]> = {
     G7: [[188, 24, .5, .10], [214, 50, .6, .14], [250, 82, .7, .18], [296, 110, .8, .22], [346, 122, .8, .26], [396, 116, .85, .30], [442, 104, .9, .38]],
     G8: [[585, 127, .8, .6], [630, 112, .9, .8], [682, 103, 1.0, .9], [733, 99, 1.0, .9], [778, 108, 1.1, 1.0], [815, 127, 1.2, 1.1], [823, 139, 1.3, 1.2]],
     G9: [[1092, 60, .5, .22], [1058, 94, .6, .3], [1024, 128, .7, .36], [988, 165, .8, .4], [958, 196, .8, .4]],
+    // Cool-colour outer wisps: three restrained arcs that broaden the nebula without competing with its golden convergence.
+    G10: [[344, 52, .58, .16], [374, 32, .62, .20], [410, 30, .68, .25], [449, 45, .72, .29], [480, 70, .74, .32], [520, 92, .72, .36]],
+    G11: [[645, 88, .60, .17], [680, 68, .65, .22], [720, 65, .70, .27], [756, 80, .72, .31], [791, 101, .74, .34], [818, 126, .72, .37]],
+    G12: [[868, 103, .58, .16], [900, 82, .65, .21], [936, 77, .72, .26], [974, 90, .78, .30], [1008, 114, .78, .33], [1042, 143, .74, .35], [1068, 169, .68, .30]],
+    // Expanded left wing: these arcs stay in the upper nebula band so they frame, rather than cross, the hero copy.
+    G13: [[150, 82, .46, .22], [184, 60, .52, .27], [224, 52, .58, .32], [266, 65, .64, .38], [306, 91, .68, .42], [348, 116, .72, .46], [392, 130, .74, .43], [438, 126, .70, .35]],
+    G14: [[168, 134, .42, .18], [213, 148, .48, .22], [258, 140, .56, .27], [304, 132, .64, .32], [346, 115, .67, .37], [388, 110, .68, .40], [432, 121, .72, .36], [468, 136, .68, .30]],
+    G15: [[250, 34, .38, .16], [284, 22, .44, .20], [322, 24, .50, .26], [360, 42, .54, .30], [398, 68, .60, .34], [435, 90, .65, .37], [472, 100, .68, .34], [508, 92, .64, .28]],
+    // Fine rear arcs form a layered web behind the brighter centre, without extending far beyond the composition.
+    G16: [[390, 58, .42, .16], [430, 38, .48, .20], [475, 34, .54, .24], [520, 49, .58, .29], [566, 72, .62, .33], [610, 93, .65, .36], [658, 108, .66, .34], [700, 105, .62, .28]],
+    G17: [[548, 25, .40, .15], [590, 12, .46, .19], [635, 18, .52, .23], [678, 38, .57, .28], [721, 61, .62, .32], [765, 82, .66, .35], [806, 92, .67, .33], [846, 87, .62, .27]],
+    G18: [[720, 45, .40, .15], [762, 31, .46, .19], [805, 33, .52, .23], [849, 50, .58, .28], [894, 73, .62, .32], [937, 93, .66, .35], [980, 105, .66, .32], [1018, 99, .62, .26]],
+    // Bridge guides weave the upper wisps into the existing warm central flow. Each begins on an
+    // existing upper arc and resolves near a warm core guide, so the network reads continuously.
+    G19: [[306, 91, .48, .24], [342, 106, .54, .31], [382, 119, .60, .39], [422, 121, .64, .47], [462, 111, .68, .55], [506, 111, .72, .59], [553, 126, .70, .48]],
+    G20: [[520, 92, .44, .21], [560, 111, .50, .29], [604, 128, .56, .37], [648, 141, .62, .45], [690, 151, .67, .53], [735, 158, .70, .58], [776, 149, .68, .47]],
+    G21: [[765, 82, .43, .20], [799, 101, .49, .28], [824, 122, .55, .37], [837, 145, .61, .46], [830, 169, .66, .55], [817, 187, .67, .47], [810, 200, .62, .35]],
+    G22: [[937, 93, .42, .18], [966, 112, .48, .26], [992, 137, .54, .35], [1004, 158, .60, .44], [988, 165, .64, .52], [970, 182, .65, .45], [958, 196, .60, .34]],
     G3d: [[826, 262, 1.4, 1.2], [842, 286, 1.6, 1.4], [855, 313, 1.7, 1.6], [863, 337, 1.7, 2.0], [862, 358, 1.5, 2.6]],
     G4: [[935, 230, .6, .4], [915, 262, .6, .5], [895, 295, .7, .5], [880, 330, .7, 1.1], [866, 356, .7, 1.6]],
 };
@@ -44,10 +62,48 @@ function resampleGuide(pts: number[][], N = 24) {
     for (let i = 0; i < N; i++) { const d = tot * i / (N - 1); while (j < cum.length - 2 && cum[j + 1] < d) j++; const f = (d - cum[j]) / Math.max(1e-6, cum[j + 1] - cum[j]); out.push(dense[j].map((v, c) => v + (dense[j + 1][c] - v) * f)); }
     return { pts: out, len: tot };
 }
-const GHUE: Record<string, number[]> = { G0: [0.95, 0.50, 0.10, 0.90], G7: [0.92, 0.55, 0.10, 0.90], G1: [0.45, 0.0, 0.0, 0.28], G1b: [0.22, 0.0, 0.0, 0.30], G1c: [0.12, 0.02, 0.0, 0.30], G2: [0.0, 0.40, 0.55, 1.0], G3: [0.0, 0.0], G3b: [0.0, 0.0], G3c: [0.03, 0.08], G3d: [0.0, 0.0], G4: [0.0, 0.0], G5: [0.06, 0.04], G6: [0.10, 0.0, 0.0, 0.5], G8: [0.20, 0.03, 0.0, 0.40], G9: [0.88, 0.50, 0.1, 0.9] };
-const GBRIGHT: Record<string, number> = { G0: 2.0, G7: 2.2, G9: 1.7, G8: 1.1 };
+const GHUE: Record<string, number[]> = {
+    // Keep the established centre warm: fire -> orange -> magenta -> violet.
+    // Only a minority of strands are shifted into the cool accent range by the shader.
+    G0: [0.95, 0.50, 0.10, 0.90], G7: [0.92, 0.55, 0.10, 0.90],
+    G1: [0.45, 0.00, 0.00, 0.28], G1b: [0.22, 0.00, 0.00, 0.30],
+    G1c: [0.12, 0.02, 0.00, 0.30], G8: [0.20, 0.03, 0.00, 0.40],
+    G2: [0.00, 0.40, 0.55, 1.00], G9: [0.88, 0.50, 0.10, 0.90],
+    // Preserve the bright solar convergence and gold-orange core.
+    G3: [0.00, 0.00], G3b: [0.00, 0.00], G3c: [0.03, 0.08],
+    G3d: [0.00, 0.00], G4: [0.00, 0.00], G5: [0.06, 0.04],
+    G6: [0.10, 0.00, 0.00, 0.50],
+    // Upper formations now share warm hues first, then transition into restrained cool accents.
+    G10: [0.42, 1.26, 0.05, 0.95], G11: [0.12, 1.56, 0.05, 0.95],
+    G12: [0.62, 1.34, 0.05, 0.95], G13: [0.24, 1.16, 0.04, 0.96],
+    G14: [0.70, 1.55, 0.05, 0.95], G15: [0.16, 1.30, 0.04, 0.96],
+    G16: [0.48, 1.38, 0.05, 0.95], G17: [0.76, 1.58, 0.05, 0.95],
+    G18: [0.34, 1.46, 0.05, 0.95],
+    // Bridges carry overlapping warm-to-cool ranges, so colour and structure flow across joins.
+    G19: [0.20, 1.24, 0.04, 0.96], G20: [0.30, 1.40, 0.04, 0.96],
+    G21: [0.40, 1.48, 0.04, 0.96], G22: [0.54, 1.34, 0.04, 0.96],
+};
+const GBRIGHT: Record<string, number> = {
+    // Original warm formations retain their accepted brightness.
+    G0: 2.0, G7: 2.2, G9: 1.7, G8: 1.1,
+    // New upper/rear formations stay visible but sit behind the solar centre.
+    G10: 0.92, G11: 0.94, G12: 0.92,
+    G13: 0.98, G14: 0.96, G15: 0.96,
+    G16: 0.86, G17: 0.88, G18: 0.90,
+    G19: 0.94, G20: 0.96, G21: 0.94, G22: 0.94,
+};
+// Keep stochastic strand construction stable while hue ranges are adjusted independently.
+// Existing 3,010 strands retain their guide geometry and deterministic random-number order.
+const BASE_HIGH_GUIDES = new Set(["G0", "G7", "G9", "G10", "G11", "G12", "G13", "G14", "G15", "G16", "G17", "G18"]);
+const COOL_TINT_GUIDES = new Set(["G10", "G11", "G12", "G13", "G14", "G15", "G16", "G17", "G18", "G19", "G20", "G21", "G22"]);
 const guideList: { pts: number[][]; len: number; name: string }[] = []; const guideIdx: Record<string, number> = {};
-for (const [k, v] of Object.entries(GUIDES)) { guideIdx[k] = guideList.length; guideList.push(Object.assign(resampleGuide(v), { name: k })); }
+const COOL_GUIDE_NAMES = new Set(["G10", "G11", "G12", "G13", "G14", "G15", "G16", "G17", "G18", "G19", "G20", "G21", "G22"]);
+// Keep every original guide index stable; new guides are appended after the original knot spokes below.
+for (const [k, v] of Object.entries(GUIDES)) {
+    if (COOL_GUIDE_NAMES.has(k)) continue;
+    guideIdx[k] = guideList.length;
+    guideList.push(Object.assign(resampleGuide(v), { name: k }));
+}
 // spokes of the starburst knots (short curved guides)
 const sr = rng(4242); const spokeRanges: number[][] = [];
 for (const kn of KNOTS) {
@@ -59,6 +115,10 @@ for (const kn of KNOTS) {
     }
     spokeRanges.push([start, guideList.length]);
 }
+for (const name of ["G10", "G11", "G12", "G13", "G14", "G15", "G16", "G17", "G18", "G19", "G20", "G21", "G22"]) {
+    guideIdx[name] = guideList.length;
+    guideList.push(Object.assign(resampleGuide(GUIDES[name]), { name }));
+}
 export const NG = guideList.length;
 export const guideHue = new Float32Array(24 * NG * 4);
 guideList.forEach((g, gi) => { const hh = GHUE[g.name] || [0, 0]; for (let i = 0; i < 24; i++) { const f = i / 23; const f0 = hh[2] ?? 0.1, f1 = hh[3] ?? 0.9; const sm = Math.min(1, Math.max(0, (f - f0) / (f1 - f0))); const k = sm * sm * (3 - 2 * sm); guideHue[(gi * 24 + i) * 4] = hh[0] + (hh[1] - hh[0]) * k; } });
@@ -66,33 +126,121 @@ export const guideData = new Float32Array(24 * NG * 4); guideList.forEach((g, gi
 
 // strands
 function buildStrands(): number[][] {
-    const R = rng(1789); const S: number[][] = []; const add = (gid: number, u0: number, u1: number, mode: number, w: number, b: number, off: number, turb: number, freq: number, speed: number, tint: number, per: number, ph: number, duty: number) => S.push([gid, u0, u1, mode, w, b, R() * 100 + 1, off, turb, freq, speed, tint, per, ph, duty, 0]);
-    // guide, thin strands, medium strands, lateral spread (px), tint
-    const spec: [string, number, number, number, number][] = [['G0', 40, 4, 26, 0.40], ['G7', 52, 4, 26, 0.40], ['G1', 240, 24, 38, 0.14], ['G1b', 100, 9, 22, 0.12], ['G1c', 76, 7, 22, 0.18],
-        ['G8', 96, 9, 26, 0.18], ['G2', 190, 18, 28, 0.14], ['G9', 38, 3, 22, 0.30], ['G3', 280, 22, 26, 0.06], ['G3b', 150, 10, 20, 0.07], ['G3c', 120, 9, 22, 0.09], ['G3d', 130, 12, 12, 0.0], ['G4', 80, 5, 19, 0.06], ['G5', 60, 5, 16, 0.12], ['G6', 74, 6, 18, 0.18]];
+    const R = rng(1789);
+    const S: number[][] = [];
+    const add = (gid: number, u0: number, u1: number, mode: number, w: number, b: number, off: number, turb: number, freq: number, speed: number, tint: number, per: number, ph: number, duty: number) =>
+        S.push([gid, u0, u1, mode, w, b, R() * 100 + 1, off, turb, freq, speed, tint, per, ph, duty, 0]);
+
+    // Original distribution is kept first and in its original order so every accepted strand and knot spoke stays deterministic.
+    const spec: [string, number, number, number, number][] = [
+        ['G0', 40, 4, 26, 0.40], ['G7', 52, 4, 26, 0.40], ['G1', 240, 24, 38, 0.14], ['G1b', 100, 9, 22, 0.12], ['G1c', 76, 7, 22, 0.18],
+        ['G8', 96, 9, 26, 0.18], ['G2', 190, 18, 28, 0.14], ['G9', 38, 3, 22, 0.30], ['G3', 280, 22, 26, 0.06], ['G3b', 150, 10, 20, 0.07],
+        ['G3c', 120, 9, 22, 0.09], ['G3d', 130, 12, 12, 0.0], ['G4', 80, 5, 19, 0.06], ['G5', 60, 5, 16, 0.12], ['G6', 74, 6, 18, 0.18],
+    ];
     const branches: [string, number][] = [['G1', 46], ['G1b', 20], ['G8', 24], ['G2', 36], ['G3', 30], ['G0', 14], ['G6', 14]];
-    for (const [name, nThin, nMed, lat, pm] of spec) {
-        const gid = guideIdx[name]; const baseHigh = (GHUE[name] || [0])[0] > 0.5;
-        for (let i = 0; i < nThin + nMed; i++) {
-            const med = i >= nThin; let u0: number, u1: number; const r = R();
-            if (med) { if (r < 0.5) { u0 = R() * 0.1; u1 = 0.8 + R() * 0.2; } else { u0 = R() * 0.45; u1 = u0 + 0.35 + R() * 0.35; } }
-            else if (r < 0.3) { u0 = R() * 0.15; u1 = 0.7 + R() * 0.3; } else { u0 = R() * 0.6; u1 = u0 + 0.15 + R() * 0.4; }
-            u1 = Math.min(1, u1);
-            const mr = R(); const mode = mr < 0.4 ? 0 : mr < 0.65 ? 1 : mr < 0.9 ? 2 : 3;
-            const w = med ? 0.9 + R() * 1.1 : 0.45 + R() * 0.65;
-            const b = (med ? 0.45 + R() * 0.45 : 0.22 + R() * 0.42) * (0.85 + 0.3 * R());
-            const off = (R() * 2 - 1) * lat * (med ? 0.8 : 1.25) + (R() < 0.5 ? 1 : -1) * 2;
-            const per = (!med || R() < 0.3) ? 6 + R() * 12 : 0;
-            const tint = R() < pm ? (0.28 + 0.42 * R()) * (baseHigh ? -1 : 1) : (R() - 0.5) * 0.16;
-            add(gid, u0, u1, mode, w, b, off, 1.0 + R() * 3.4, 0.7 + R() * 2.0, 0.6 + R() * 0.9, tint, per, R(), 0.62 + R() * 0.3);
+
+    const addSpec = (rows: [string, number, number, number, number][]) => {
+        for (const [name, nThin, nMed, lat, pm] of rows) {
+            const gid = guideIdx[name]; const baseHigh = BASE_HIGH_GUIDES.has(name);
+            for (let i = 0; i < nThin + nMed; i++) {
+                const med = i >= nThin; let u0: number, u1: number; const r = R();
+                if (med) { if (r < 0.5) { u0 = R() * 0.1; u1 = 0.8 + R() * 0.2; } else { u0 = R() * 0.45; u1 = u0 + 0.35 + R() * 0.35; } }
+                else if (r < 0.3) { u0 = R() * 0.15; u1 = 0.7 + R() * 0.3; } else { u0 = R() * 0.6; u1 = u0 + 0.15 + R() * 0.4; }
+                u1 = Math.min(1, u1);
+                const mr = R(); const mode = mr < 0.4 ? 0 : mr < 0.65 ? 1 : mr < 0.9 ? 2 : 3;
+                const rearGuide = name === "G16" || name === "G17" || name === "G18";
+                const w = (med ? 0.9 + R() * 1.1 : 0.45 + R() * 0.65) * (rearGuide ? 0.92 : 1.0);
+                const b = (med ? 0.45 + R() * 0.45 : 0.22 + R() * 0.42) * (0.85 + 0.3 * R()) * (rearGuide ? 0.86 : 1.0);
+                const off = (R() * 2 - 1) * lat * (med ? 0.8 : 1.25) + (R() < 0.5 ? 1 : -1) * 2;
+                const per = (!med || R() < 0.3) ? 6 + R() * 12 : 0;
+                const coolGuide = COOL_TINT_GUIDES.has(name);
+                const tint = coolGuide ? (R() - 0.5) * 0.12 : R() < pm ? (0.28 + 0.42 * R()) * (baseHigh ? -1 : 1) : (R() - 0.5) * 0.16;
+                add(gid, u0, u1, mode, w, b, off, 1.0 + R() * 3.4, 0.7 + R() * 2.0, 0.6 + R() * 0.9, tint, per, R(), 0.62 + R() * 0.3);
+            }
+        }
+    };
+    const addBranches = (rows: [string, number][]) => {
+        for (const [name, nb] of rows) {
+            const gid = guideIdx[name]; const baseHigh = BASE_HIGH_GUIDES.has(name);
+            for (let i = 0; i < nb; i++) {
+                const u0 = R() * 0.72, u1 = Math.min(1, u0 + 0.14 + R() * 0.26); const sg = R() < 0.5 ? -1 : 1; const mm = R(); const mode = mm < 0.42 ? 1 : mm < 0.8 ? 2 : 0;
+                const off = sg * (mode === 0 ? 16 + R() * 26 : 24 + R() * 40);
+                const coolGuide = COOL_TINT_GUIDES.has(name);
+                const tint = coolGuide ? (R() - 0.5) * 0.12 : R() < 0.2 ? (0.3 + 0.4 * R()) * (baseHigh ? -1 : 1) : (R() - 0.5) * 0.16;
+                add(gid, u0, u1, mode, 0.5 + R() * 0.6, 0.30 + R() * 0.40, off, 1.0 + R() * 2.0, 0.5 + R() * 0.9, 0.5 + R() * 0.8, tint, 7 + R() * 12, R(), 0.7 + R() * 0.25);
+            }
+        }
+    };
+
+    addSpec(spec);
+    addBranches(branches);
+    spokeRanges.forEach((rg) => {
+        for (let g = rg[0]; g < rg[1]; g++) add(g, 0, 0.85 + R() * 0.15, 3, 0.55 + R() * 0.7, 0.7 + R() * 0.5, (R() - 0.5) * 3, 0.4, 1.5, 1, 0, 6 + R() * 8, R(), 0.8);
+    });
+
+    // New cool-colour filaments are appended after the original strands; they never reshuffle the approved arrangement.
+    const coolSpec: [string, number, number, number, number][] = [['G10', 50, 4, 18, 0.10], ['G11', 52, 4, 20, 0.12], ['G12', 48, 4, 21, 0.10]];
+    const coolBranches: [string, number][] = [['G10', 16], ['G11', 16], ['G12', 16]];
+    addSpec(coolSpec);
+    addBranches(coolBranches);
+
+    // 500 additional filaments: a contained left wing, a finer rear web, and connecting branches.
+    // Left wing: 220 strands, kept above the hero-copy zone (roughly y < 160 design px).
+    const expandedLeftSpec: [string, number, number, number, number][] = [
+        ["G13", 104, 8, 17, 0.12], ["G14", 72, 6, 16, 0.10], ["G15", 26, 4, 15, 0.10],
+    ];
+    // Rear web: 180 finer, slightly softer strands to imply depth behind the bright central formation.
+    const expandedRearSpec: [string, number, number, number, number][] = [
+        ["G16", 62, 6, 16, 0.10], ["G17", 56, 6, 16, 0.10], ["G18", 44, 6, 15, 0.10],
+    ];
+    // Connectors: 100 branching pieces that visually weave the new formations into the existing nebula.
+    const expandedBranches: [string, number][] = [
+        ["G13", 20], ["G14", 16], ["G15", 12], ["G16", 18], ["G17", 18], ["G18", 16],
+    ];
+    addSpec(expandedLeftSpec);
+    addSpec(expandedRearSpec);
+    // These shorter connector branches use a tighter normal offset so they stay above the hero-copy area.
+    for (const [name, count] of expandedBranches) {
+        const gid = guideIdx[name];
+        const rearGuide = name === "G16" || name === "G17" || name === "G18";
+        for (let i = 0; i < count; i++) {
+            const u0 = R() * 0.72;
+            const u1 = Math.min(1, u0 + 0.16 + R() * 0.26);
+            const modeRoll = R();
+            const mode = modeRoll < 0.42 ? 1 : modeRoll < 0.80 ? 2 : 0;
+            const sign = R() < 0.5 ? -1 : 1;
+            const offset = sign * (8 + R() * 14);
+            const width = 0.42 + R() * 0.48;
+            const brightness = (0.32 + R() * 0.40) * (rearGuide ? 0.84 : 1.0);
+            const tint = (R() - 0.5) * 0.10;
+            add(gid, u0, u1, mode, width, brightness, offset, 1.0 + R() * 2.0, 0.55 + R() * 0.9, 0.55 + R() * 0.7, tint, 8 + R() * 12, R(), 0.72 + R() * 0.22);
         }
     }
-    for (const [name, nb] of branches) {
-        const gid = guideIdx[name]; const baseHigh = (GHUE[name] || [0])[0] > 0.5;
-        for (let i = 0; i < nb; i++) { const u0 = R() * 0.72, u1 = Math.min(1, u0 + 0.14 + R() * 0.26); const sg = R() < 0.5 ? -1 : 1; const mm = R(); const mode = mm < 0.42 ? 1 : mm < 0.8 ? 2 : 0; const off = sg * (mode === 0 ? 16 + R() * 26 : 24 + R() * 40);
-            const tint = R() < 0.2 ? (0.3 + 0.4 * R()) * (baseHigh ? -1 : 1) : (R() - 0.5) * 0.16;
-            add(gid, u0, u1, mode, 0.5 + R() * 0.6, 0.30 + R() * 0.40, off, 1.0 + R() * 2.0, 0.5 + R() * 0.9, 0.5 + R() * 0.8, tint, 7 + R() * 12, R(), 0.7 + R() * 0.25); } }
-    spokeRanges.forEach((rg, ki) => { for (let g = rg[0]; g < rg[1]; g++) { add(g, 0, 0.85 + R() * 0.15, 3, 0.55 + R() * 0.7, 0.7 + R() * 0.5, (R() - 0.5) * 3, 0.4, 1.5, 1, 0, 6 + R() * 8, R(), 0.8); } });
+
+    // A compact connector bundle ties the six upper ribbons into the original central flow.
+    // The paths overlap existing guides at their ends; these strands fill the joins instead of
+    // creating another detached band. Total addition: 192 filaments.
+    const bridgeSpec: [string, number, number, number, number][] = [
+        ["G19", 34, 4, 8, 0.12], ["G20", 36, 4, 8, 0.12],
+        ["G21", 34, 4, 8, 0.12], ["G22", 32, 4, 8, 0.12],
+    ];
+    addSpec(bridgeSpec);
+    const bridgeBranches: [string, number][] = [["G19", 10], ["G20", 10], ["G21", 10], ["G22", 10]];
+    for (const [name, count] of bridgeBranches) {
+        const gid = guideIdx[name];
+        for (let i = 0; i < count; i++) {
+            const u0 = 0.08 + R() * 0.74;
+            const u1 = Math.min(1, u0 + 0.14 + R() * 0.22);
+            const modeRoll = R();
+            const mode = modeRoll < 0.44 ? 1 : modeRoll < 0.82 ? 2 : 0;
+            const sign = R() < 0.5 ? -1 : 1;
+            const offset = sign * (7 + R() * 12);
+            const width = 0.38 + R() * 0.48;
+            const brightness = 0.30 + R() * 0.38;
+            const tint = (R() - 0.5) * 0.12;
+            add(gid, u0, u1, mode, width, brightness, offset, 0.9 + R() * 1.8, 0.55 + R() * 0.85, 0.55 + R() * 0.7, tint, 8 + R() * 12, R(), 0.72 + R() * 0.22);
+        }
+    }
     return S;
 }
 // pulse emitters at the luminous knots: x, y, period (s), phase
@@ -113,7 +261,7 @@ CHAIN_DEF.forEach((c, k) => {
     rg.pts.forEach((p, i) => {
         const f = i / (NCH - 1); let hw = c.hw[c.hw.length - 1][1];
         for (let j = 0; j < c.hw.length - 1; j++) if (f <= c.hw[j + 1][0]) { const t = (f - c.hw[j][0]) / (c.hw[j + 1][0] - c.hw[j][0]); hw = c.hw[j][1] + (c.hw[j + 1][1] - c.hw[j][1]) * t; break; }
-        const o = (k * NCH + i) * 4; chainData[o] = p[0]; chainData[o + 1] = p[1]; chainData[o + 2] = rg.len * f; chainData[o + 3] = hw;
+        const o = (k * NCH + i) * 4; chainData[o] = p[0]; chainData[o + 1] = p[1]; chainData[o + 2] = rg.len * f; chainData[o + 3] = hw * 1.12; // broaden the existing cloud envelope by 12% without adding another flow-map pass
     });
 });
 function buildPParts(): { d: Float32Array; n: number } {
