@@ -325,9 +325,9 @@ export function AstronautParticles({ anchors }: { anchors: ParticleAnchors }) {
                 const k = 1 / (PXU * depthW);
                 const X = CENTRE.x + position[i * 3] * k;
                 const Y = CENTRE.y - position[i * 3 + 1] * k;
-                // The cursor on screen, expressed on this particle's plane (the camera has moved sideways, near planes shift more).
-                const dx = X - (cursorField.x + cursorField.camX * k);
-                const dy = Y - (cursorField.y - cursorField.camY * k);
+                // The camera no longer moves with the cursor, so the cursor's design-pixel position is the same on every plane.
+                const dx = X - cursorField.x;
+                const dy = Y - cursorField.y;
                 const dd = Math.hypot(dx, dy) + 1e-3;
                 const f = presence * Math.exp((-dd * dd) / (2 * sigma * sigma));
                 const tx = (dx / dd) * push * f;
