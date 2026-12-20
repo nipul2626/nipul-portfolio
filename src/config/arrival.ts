@@ -133,6 +133,12 @@ export const MOTION = {
 
     earth: {
         /**
+         * How much faster the Earth's sweep runs than the original 2B timing: 2 = twice as fast. The periods below are divided by this, so the
+         * sweep still stays within the same angles (the approved city-light composition does not drift further) but is noticeable within
+         * 10-15 seconds. The clouds use the same factor, so their slide over the surface keeps its proportion. It runs from the shared clock.
+         */
+        speed: 2,
+        /**
          * Degrees of turn about the globe's own axis, as a limited sweep centred on the approved orientation (about 12-14 px of surface
          * travel per degree, so at most roughly 30 px). Negative turns the surface toward the sunrise first, the way the real Earth turns.
          */
@@ -357,16 +363,11 @@ export const EFFECTS = {
 } as const;
 
 /**
- * 2E: how the picture answers the cursor. The camera's own response (the director moves it 0.12 / 0.08 world units across the window, which
- * shifts near things such as the astronaut, the cliff and the rocks by ~14 px and far mountains by ~1 px) is the Phase 1 behaviour and is
- * not repeated here; these are the extra pieces on top of it.
+ * 2E: how the picture answers the cursor. The ENVIRONMENT does not move with the cursor at all (no camera or layer parallax; the director's
+ * pointer input in `state/experience.ts` stays at 0). Only three things answer it: the astronaut's small lean, the astronaut's particles,
+ * and the plasma nebula's own light and flow (`nebula`).
  */
 export const INTERACTION = {
-    /**
-     * The deep backdrop (planet, sunrise, nebula, stars) drifts a few design pixels WITH the cursor while the camera shifts the near layers
-     * against it, so the depth order is: astronaut/cliff (-14 px), mountains (~-1 px), deep space (+3 px) at full cursor travel.
-     */
-    parallax: { x: 3.2, y: 2.2, depth: 1600 },
     /**
      * Framing on screens narrower than the 16:9 picture. The Phase 1 director keeps the picture's full width in view, which on a phone leaves
      * the picture as a thin band between black bars. Here the view instead stays on the picture's height and crops the sides, panned toward
@@ -375,10 +376,18 @@ export const INTERACTION = {
      * full pan; `focusX`: design x the view is centred on at full pan.
      */
     framing: { maxHeight: 940, panFrom: 1.15, panSpan: 0.55, focusX: 975, drawnWidth: 1786 },
-    /** Gentle follow-rate (1/s) of the smoothed cursor that drives the backdrop and the astronaut's lean. */
+    /** Gentle follow-rate (1/s) of the smoothed cursor that drives the astronaut's lean. */
     follow: 5,
     /** Cursor fields on the astronaut's particles (design pixels): reach (gaussian sigma), push distance, spring frequency (rad/s) and damping ratio. */
     particles: { sigma: 58, push: 44, freq: 7, damping: 0.6, glow: 0.55 },
     /** Presence of the cursor eases in at `in` and out at `out` (1/s), so the particles recover calmly after the cursor leaves. */
     presence: { in: 6, out: 1.6 },
+    /**
+     * The plasma nebula's answer to the cursor. It is local and made of light and flow, not movement of the picture: within `sigma` design
+     * pixels of the cursor the cloud map is gently swirled (`swirl` radians at the cursor, plus `wobble` px of slow turbulence), the strands
+     * bend with it, and the clouds and strands brighten a little (`cloudGain`, `strandGain` as fractions). `in` / `out` (1/s) are how quickly
+     * the response builds and fades, `follow` (1/s) how quickly it glides after the cursor. With the cursor away everything is exactly the
+     * approved nebula.
+     */
+    nebula: { sigma: 120, swirl: 0.16, wobble: 9, cloudGain: 0.3, strandGain: 0.45, in: 2.6, out: 1.1, follow: 4 },
 } as const;
