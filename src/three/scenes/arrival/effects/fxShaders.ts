@@ -100,6 +100,7 @@ uniform sampler2D uFM0,uFM1; uniform vec4 uNebRect; uniform vec4 uLen; uniform f
 float nz(vec2 p){ return noise3(vec3(p,0.5)); }
 float nzf(vec2 p){ return 0.6*nz(p)+0.4*nz(p*2.13+vec2(7.1,3.3)); }
 const vec3 MAROON=vec3(0.24,0.040,0.095), INDIGO=vec3(0.075,0.045,0.26), VIOLET=vec3(0.36,0.11,0.80), MAGENTA=vec3(0.86,0.18,0.50), ORED=vec3(0.98,0.22,0.045), ORANGE=vec3(1.0,0.47,0.10);
+const vec3 COBALT=vec3(0.055,0.11,0.52), ICEBLUE=vec3(0.045,0.34,0.76), TURQUOISE=vec3(0.025,0.48,0.57), EMERALD=vec3(0.035,0.40,0.20);
 // one chain of cloud: u along, vn across (+-1 = edge), k chain id
 vec3 chainCloud(float u,float vn,int k,float L,float t,vec2 r,out float aout){
   float fk=float(k); float spd=(k==0?7.:k==1?10.:k==2?15.:5.); float uu=u-spd*t;
@@ -108,7 +109,7 @@ vec3 chainCloud(float u,float vn,int k,float L,float t,vec2 r,out float aout){
   float cu=uu*0.0068;
   // ragged, irregular boundary: the cloud edge itself is noise-displaced
   float eg=nzf(vec2(cu*1.7+fk*5.1,vn*0.7+t*0.006))-0.5; float vne=vn+eg*0.95;
-  float env=exp(-vne*vne*1.15); float envW=exp(-vne*vne*0.32);
+  float env=exp(-vne*vne*1.10); float envW=exp(-vne*vne*0.30);
   float w1=nzf(vec2(cu*0.7+fk*3.1,vn*0.55-t*0.008)); float w2=nz(vec2(cu*2.3+fk*1.3,vn*1.5+t*0.011));
   float cv=vn*(4.6+0.5*fk)+5.6*(w1-0.5)+3.0*(w2-0.5);
   float fib=nzf(vec2(cu*1.6+fk*7.3,cv)); float fib2=nz(vec2(cu*3.4+fk*1.9-t*0.010,cv*2.3+4.0)); float fib3=nz(vec2(cu*7.0-t*0.018,cv*4.1+9.0));
@@ -123,8 +124,33 @@ vec3 chainCloud(float u,float vn,int k,float L,float t,vec2 r,out float aout){
   heat=clamp(heat*(0.65+0.7*smoothstep(0.32,0.8,cn)),0.,1.);
   vec3 coldA=mix(MAROON,INDIGO,smoothstep(0.35,0.7,cn)); vec3 coldB=mix(VIOLET,MAGENTA,smoothstep(0.30,0.75,cn2+0.25*heat));
   vec3 cold=mix(coldA,coldB,smoothstep(0.50,0.92,f)*0.8);
-  vec3 hot=mix(vec3(0.56,0.07,0.05),vec3(0.98,0.30,0.06),smoothstep(0.55,0.98,f)); vec3 col=mix(cold,hot,heat);
-  float If=dens*(0.18+1.05*smoothstep(0.50,0.98,f)+1.7*heat); float Ib=body*(0.48+0.55*heat);
+  // Subtle, noise-shaped cool regions live inside selected cloud chains; the hottest convergence stays warm.
+  float coolField=smoothstep(0.28,0.76,0.58*cn+0.42*cn2);
+  float coolBias=(k==0?0.22:k==1?0.54:k==2?0.16:0.42);
+  vec3 coolBlue=mix(COBALT,ICEBLUE,smoothstep(0.26,0.74,cn));
+  vec3 coolGreen=mix(TURQUOISE,EMERALD,smoothstep(0.24,0.78,cn2));
+  vec3 cool=mix(coolBlue,coolGreen,smoothstep(0.34,0.74,cn2));
+  // A restrained spectral undercurrent crosses every chain. The warm maroon, magenta,
+  // orange and gold body remains the dominant cloud colour; cool hues appear as local wisps.
+  float spectralField=clamp(0.12+0.58*s+0.16*cn+0.10*cn2+0.04*fk,0.0,1.0);
+  vec3 rose=vec3(0.82,0.13,0.34);
+  vec3 lavender=vec3(0.43,0.24,0.68);
+  vec3 iceCyan=vec3(0.18,0.54,0.66);
+  vec3 turquoise=vec3(0.018,0.43,0.55);
+  vec3 teal=vec3(0.018,0.34,0.31);
+  vec3 emerald=vec3(0.025,0.38,0.17);
+  vec3 spectral=mix(rose,lavender,smoothstep(0.10,0.30,spectralField));
+  spectral=mix(spectral,iceCyan,smoothstep(0.30,0.49,spectralField));
+  spectral=mix(spectral,turquoise,smoothstep(0.47,0.66,spectralField));
+  spectral=mix(spectral,teal,smoothstep(0.64,0.82,spectralField));
+  spectral=mix(spectral,emerald,smoothstep(0.80,0.98,spectralField));
+  cool=mix(cool,spectral,0.34);
+  cold=mix(cold,cool,coolBias*coolField*0.58);
+  vec3 hot=mix(vec3(0.62,0.075,0.055),vec3(1.0,0.38,0.11),smoothstep(0.55,0.98,f)); vec3 col=mix(cold,hot,heat);
+  // Keep the solar convergence dominant. Cool colour only lightly stains the cloud edge/body.
+  float spectralLeak=(0.065+0.045*coolBias)*(1.0-0.82*heat)*coolField;
+  col=mix(col,spectral,spectralLeak);
+  float If=dens*(0.18+1.05*smoothstep(0.50,0.98,f)+1.7*heat); float Ib=body*(0.52+0.59*heat);
   aout=dens; return col*If+mix(coldA,hot*0.55,heat*0.8)*Ib; }
 void main(){ vec2 r0=fragRef(); float cwN=curW(r0); vec2 nuv0=(r0-uNebRect.xy)/uNebRect.zw; o=vec4(0.,0.,0.,1.);
   if(nuv0.x<0.||nuv0.y<0.||nuv0.x>1.||nuv0.y>1.) return;
@@ -134,7 +160,7 @@ void main(){ vec2 r0=fragRef(); float cwN=curW(r0); vec2 nuv0=(r0-uNebRect.xy)/u
   vec2 nuv=(rw-uNebRect.xy)/uNebRect.zw; vec2 fuv=vec2(clamp(nuv.x,0.,1.),1.-clamp(nuv.y,0.,1.));
   vec4 a=texture(uFM0,fuv), b=texture(uFM1,fuv); float al; vec3 c=vec3(0.);
   c+=chainCloud(a.x*1024.,a.y,0,uLen.x,uT,rw,al); c+=chainCloud(a.z*1024.,a.w,1,uLen.y,uT,rw,al); c+=chainCloud(b.x*1024.,b.y,2,uLen.z,uT,rw,al); c+=chainCloud(b.z*1024.,b.w,3,uLen.w,uT,rw,al);
-  float bw=0.5*(exp(-pow(a.y/2.6,2.))+exp(-pow(a.w/2.4,2.)))+0.35*exp(-pow(b.y/3.0,2.))+0.25*exp(-pow(a.w/2.4,2.));
+  float bw=0.5*(exp(-pow(a.y/2.6,2.))+exp(-pow(a.w/2.4,2.)))+0.35*exp(-pow(b.y/3.0,2.))+0.25*exp(-pow(b.w/2.4,2.));
   float l1=nzf(r0*0.0042+vec2(uT*0.0028,-uT*0.0019)); float l2=nzf(r0*0.0097+vec2(-uT*0.0041,uT*0.0023)+5.3); float lump=smoothstep(0.38,0.78,l1*0.7+l2*0.4);
   vec3 back=mix(vec3(0.115,0.025,0.06),vec3(0.07,0.03,0.14),smoothstep(0.35,0.7,nzf(r0*0.0035+9.)))*lump*min(bw,1.);
   c+=back*0.36;
@@ -196,10 +222,47 @@ void main(){
   // pulses leaving the luminous knots and travelling outward through the connected strands
   float pk=0.; for(int k=0;k<8;k++){ vec4 K=uKn[k]; if(K.z<=0.) continue; float R=170.; float fr=fract(uT/K.z+K.w); float d=length(vRef-K.xy); pk+=exp(-pow((d-fr*R)/22.,2.))*(1.-fr)*(1.-fr)*step(d,R); }
   I*=1.+uPulseK*pk;
-  float h=clamp(vHue+vTint,0.,1.); float gold=step(0.72,fract(vSeed*0.371));
-  vec3 fc=fireG(I,gold); vec3 mag=vec3(0.95,0.15,0.50)*I*0.95; vec3 vio=vec3(0.52,0.12,0.92)*I*1.0;
-  vec3 col=mix(fc,mag,smoothstep(0.12,0.50,h)); col=mix(col,vio,smoothstep(0.55,0.95,h));
-  float hw=smoothstep(0.12,0.5,h); float hot=smoothstep(2.6,5.8,I); col=mix(col,vec3(1.0,0.93,0.78)*I,hot*0.7*(1.-0.85*hw)); vec3 tint=mix(uPassTint,sqrt(uPassTint),hw);
+  // Retain the original fire -> magenta -> violet identity for the majority of strands.
+  // A deterministic minority receives a small hue lift, so new colours appear inside the
+  // original bundles instead of replacing the warm core with large cool-colour blocks.
+  float baseHue=clamp(vHue+vTint,0.0,1.68);
+  float accentPick=fract(vSeed*0.173);
+  // Roughly 12% of the warm/core strands receive a cool-colour accent.
+  // Already-cool upper guides keep their authored hue and are not pushed into pale colours.
+  float warmGuideMask=1.0-smoothstep(0.82,1.02,baseHue);
+  float accentMask=step(0.88,accentPick)*warmGuideMask;
+  float accentShift=0.55+0.55*fract(vSeed*0.713);
+  float h=clamp(baseHue+accentMask*accentShift,0.0,1.68);
+  float gold=step(0.72,fract(vSeed*0.371));
+  vec3 fc=fireG(I,gold);
+  vec3 mag=vec3(0.95,0.15,0.50)*I*0.95;
+  vec3 vio=vec3(0.52,0.12,0.92)*I;
+  vec3 col=mix(fc,mag,smoothstep(0.12,0.50,min(h,1.0)));
+  col=mix(col,vio,smoothstep(0.55,0.95,min(h,1.0)));
+
+  // Cool accents are intentionally darker and more saturated than the previous pale,
+  // near-white cyan/lavender treatment. This removes the silver wash while keeping colour.
+  vec3 rose=vec3(0.96,0.18,0.44)*I*0.78;
+  vec3 lavender=vec3(0.50,0.27,0.78)*I*0.70;
+  vec3 iceCyan=vec3(0.18,0.58,0.72)*I*0.58;
+  vec3 turquoise=vec3(0.025,0.48,0.59)*I*0.66;
+  vec3 teal=vec3(0.025,0.39,0.35)*I*0.68;
+  vec3 emerald=vec3(0.035,0.46,0.21)*I*0.66;
+  col=mix(col,rose,smoothstep(1.00,1.13,h));
+  col=mix(col,lavender,smoothstep(1.12,1.27,h));
+  col=mix(col,iceCyan,smoothstep(1.26,1.39,h));
+  col=mix(col,turquoise,smoothstep(1.38,1.51,h));
+  col=mix(col,teal,smoothstep(1.50,1.62,h));
+  col=mix(col,emerald,smoothstep(1.61,1.68,h));
+
+  // Reduce only cool-colour energy. The original orange/gold convergence remains untouched.
+  float coolAmount=smoothstep(1.00,1.20,h);
+  col*=mix(1.0,0.78,coolAmount);
+  float hw=smoothstep(0.12,0.5,min(h,1.0));
+  float hot=smoothstep(2.6,5.8,I);
+  float warmHighlight=hot*0.62*(1.0-0.92*hw);
+  col=mix(col,vec3(1.0,0.93,0.78)*I,warmHighlight);
+  vec3 tint=mix(uPassTint,sqrt(uPassTint),hw);
   float vis=discAtt(vRef);
   o=vec4(col*tint*prof*uGain*vis,1.); }`);
 
