@@ -29,6 +29,14 @@ export const chapterById = Object.fromEntries(CHAPTERS.map((c) => [c.id, c])) as
 
 export const isChapterId = (value: string): value is ChapterId => value in chapterById;
 
+/**
+ * Chapters whose 3D world and interface are finished. Selecting any other chapter (nav, hash, buttons) keeps the visitor where they are
+ * and shows a short notice instead of an empty scene. When a chapter is completed, add its id here (and register its scene in chapterScenes.ts).
+ */
+export const READY_CHAPTERS: readonly ChapterId[] = ["arrival"];
+
+export const isChapterReady = (id: ChapterId) => READY_CHAPTERS.includes(id);
+
 /** Put your PDF at public/resume/Nipul-Rathod-Resume.pdf */
 export const RESUME_PATH = "/resume/Nipul-Rathod-Resume.pdf";
 
