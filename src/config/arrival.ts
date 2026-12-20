@@ -137,7 +137,7 @@ export const MOTION = {
          * sweep still stays within the same angles (the approved city-light composition does not drift further) but is noticeable within
          * 10-15 seconds. The clouds use the same factor, so their slide over the surface keeps its proportion. It runs from the shared clock.
          */
-        speed: 2,
+        speed: 0.09,
         /**
          * Degrees of turn about the globe's own axis, as a limited sweep centred on the approved orientation (about 12-14 px of surface
          * travel per degree, so at most roughly 30 px). Negative turns the surface toward the sunrise first, the way the real Earth turns.
