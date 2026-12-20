@@ -5,7 +5,7 @@ import { Effects } from "./effects/Effects";
 import { Backdrop } from "./Backdrop";
 import { Floaters } from "./Floaters";
 import { ArrivalLights, useEnvironments } from "./lighting";
-import { CursorRig, FramingRig, ParallaxLayer } from "./interaction";
+import { CursorRig, FramingRig } from "./interaction";
 import { MotionClock } from "./motion";
 import { Stars } from "./Stars";
 import { Terrain } from "./Terrain";
@@ -19,10 +19,8 @@ export default function ArrivalScene() {
             <FramingRig />
             <CursorRig />
             <ArrivalLights />
-            <ParallaxLayer>
-                <Backdrop />
-                <Stars />
-            </ParallaxLayer>
+            <Backdrop />
+            <Stars />
             <Terrain />
             <Effects />
             <Floaters envMap={env.rock} />
