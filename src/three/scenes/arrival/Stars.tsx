@@ -27,7 +27,7 @@ void main() {
   vS = aS * (1.0 + aAm * tw); vC = aC; vK = aK;
   vec2 p = aPos + uLayer[int(aLy.x + 0.5)] * aLy.y + vLocal;
   vec3 w = vec3((p.x - uCentre.x) * uPxu * uDepth, -(p.y - uCentre.y) * uPxu * uDepth, -uDepth);
-  gl_Position = projectionMatrix * viewMatrix * vec4(w, 1.0);
+  gl_Position = projectionMatrix * viewMatrix * modelMatrix * vec4(w, 1.0);
 }`;
 
 // Same tone curve as the planet shader, so a star adds exactly what it added when it was drawn inside that shader.
