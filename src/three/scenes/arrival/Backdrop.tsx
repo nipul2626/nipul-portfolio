@@ -4,6 +4,8 @@ import { useCallback, useEffect, useMemo, useRef } from "react";
 import { useFrame, useLoader, useThree } from "@react-three/fiber";
 import * as THREE from "three";
 import { ASSETS, BACKDROP_DEPTH, MOTION, PXU, RECT } from "@/config/arrival";
+import { FX_CONSUMER_GLSL } from "./effects/fxShaders";
+import { FX_UNIFORMS, fxBus } from "./effects/fxBus";
 import { motion, wave } from "./motion";
 import { PLANET_FRAG, PLANET_VERT } from "./planet.glsl";
 import { PLANET_REST_MATRIX, PLANET_UNIFORMS } from "./planetParams";
@@ -24,7 +26,14 @@ function hazeLattice() {
 }
 
 const SHOW_VERT = /* glsl */ `varying vec2 vUv; void main() { vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`;
-const SHOW_FRAG = /* glsl */ `uniform sampler2D uTex; varying vec2 vUv; void main() { gl_FragColor = vec4(texture2D(uTex, vUv).rgb, 1.0); }`;
+// 2D: the cosmic effects (nebula, plasma, sunrise glow, bloom) are added here, to the planet picture, in the original composite maths; with the effects off this is the plain picture.
+const SHOW_FRAG = /* glsl */ `uniform sampler2D uTex; uniform vec4 uRect; varying vec2 vUv;
+${FX_CONSUMER_GLSL}
+void main() {
+  vec3 c = texture2D(uTex, vUv).rgb;
+  vec2 r = uRect.xy + vec2(vUv.x, 1.0 - vUv.y) * uRect.zw;
+  gl_FragColor = vec4(fxComposite(c, r), 1.0);
+}`;
 
 /** The rest orientation turned about the globe's own axis by `deg` (the same turn the approved tool applied), written into `out`. */
 function spinInto(out: THREE.Matrix3, deg: number) {
@@ -264,7 +273,7 @@ export function Backdrop({ starsInShader = false }: { starsInShader?: boolean })
             new THREE.ShaderMaterial({
                 vertexShader: SHOW_VERT,
                 fragmentShader: SHOW_FRAG,
-                uniforms: { uTex: { value: target.texture } },
+                uniforms: { uTex: { value: target.texture }, uRect: { value: new THREE.Vector4(RECT.x, RECT.y, RECT.width, RECT.height) }, ...FX_UNIFORMS },
                 depthTest: true,
                 depthWrite: false,
                 toneMapped: false,
@@ -272,6 +281,13 @@ export function Backdrop({ starsInShader = false }: { starsInShader?: boolean })
         [target],
     );
     useEffect(() => () => show.dispose(), [show]);
+    // The effects read the planet picture (the sunrise highlight that feeds the bloom).
+    useEffect(() => {
+        fxBus.backdrop.value = target.texture;
+        return () => {
+            if (fxBus.backdrop.value === target.texture) fxBus.backdrop.value = null;
+        };
+    }, [target]);
 
     const w = RECT.width * PXU * BACKDROP_DEPTH;
     const h = RECT.height * PXU * BACKDROP_DEPTH;
