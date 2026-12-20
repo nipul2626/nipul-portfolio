@@ -86,7 +86,16 @@ void chain(int k, vec2 p, out float u, out float vn){
 void main(){ vec2 p=uRect.xy+vec2(vUv.x,1.-vUv.y)*uRect.zw; float u0,v0,u1,v1,u2,v2,u3,v3; chain(0,p,u0,v0); chain(1,p,u1,v1); chain(2,p,u2,v2); chain(3,p,u3,v3);
   o0=vec4(u0/1024.,v0,u1/1024.,v1); o1=vec4(u2/1024.,v2,u3/1024.,v3); }`);
 
-export const NEB_FS = F(HEAD + LAYER_GLSL + NOISE_GLSL + /* glsl */ `
+// ---------------------------------------------------------------------------------------------------- cursor response (2E)
+// The nebula's answer to the cursor: local, made of light and flow, never a movement of the whole picture. uCur = (x, y, presence 0..1,
+// sigma) in design pixels, uCurK = (swirl radians, wobble px, cloud gain, strand gain). With presence 0 every term below is exactly 0, so the
+// approved nebula is untouched while the cursor is away.
+export const CURSOR_GLSL = /* glsl */ `
+uniform vec4 uCur; uniform vec4 uCurK;
+float curW(vec2 p){ vec2 d=p-uCur.xy; float sg=max(uCur.w,1.); return uCur.z*exp(-dot(d,d)/(2.*sg*sg)); }
+`;
+
+export const NEB_FS = F(HEAD + LAYER_GLSL + NOISE_GLSL + CURSOR_GLSL + /* glsl */ `
 uniform sampler2D uFM0,uFM1; uniform vec4 uNebRect; uniform vec4 uLen; uniform float uGain; in vec2 vUv; out vec4 o;
 float nz(vec2 p){ return noise3(vec3(p,0.5)); }
 float nzf(vec2 p){ return 0.6*nz(p)+0.4*nz(p*2.13+vec2(7.1,3.3)); }
@@ -117,9 +126,11 @@ vec3 chainCloud(float u,float vn,int k,float L,float t,vec2 r,out float aout){
   vec3 hot=mix(vec3(0.56,0.07,0.05),vec3(0.98,0.30,0.06),smoothstep(0.55,0.98,f)); vec3 col=mix(cold,hot,heat);
   float If=dens*(0.18+1.05*smoothstep(0.50,0.98,f)+1.7*heat); float Ib=body*(0.48+0.55*heat);
   aout=dens; return col*If+mix(coldA,hot*0.55,heat*0.8)*Ib; }
-void main(){ vec2 r0=fragRef(); vec2 nuv0=(r0-uNebRect.xy)/uNebRect.zw; o=vec4(0.,0.,0.,1.);
+void main(){ vec2 r0=fragRef(); float cwN=curW(r0); vec2 nuv0=(r0-uNebRect.xy)/uNebRect.zw; o=vec4(0.,0.,0.,1.);
   if(nuv0.x<0.||nuv0.y<0.||nuv0.x>1.||nuv0.y>1.) return;
   vec2 rw=r0+(vec2(nzf(r0*0.0105+vec2(uT*0.0035,0.)),nzf(r0*0.0105+vec2(7.7,-uT*0.0028)))-0.5)*vec2(78.,64.)+(vec2(nz(r0*0.031+uT*0.006),nz(r0*0.031+vec2(3.1,uT*0.005)))-0.5)*vec2(24.,20.);   // turbulent warp of the whole formation
+  { vec2 cd=r0-uCur.xy; float an=cwN*uCurK.x; float ca=cos(an), sa=sin(an);   // cursor: a gentle local swirl of the cloud map plus a little slow turbulence
+    rw+=(vec2(ca*cd.x-sa*cd.y,sa*cd.x+ca*cd.y)-cd)+(vec2(nz(r0*0.021+vec2(uT*0.05,0.)),nz(r0*0.021+vec2(4.4,-uT*0.045)))-0.5)*2.*uCurK.y*cwN; }
   vec2 nuv=(rw-uNebRect.xy)/uNebRect.zw; vec2 fuv=vec2(clamp(nuv.x,0.,1.),1.-clamp(nuv.y,0.,1.));
   vec4 a=texture(uFM0,fuv), b=texture(uFM1,fuv); float al; vec3 c=vec3(0.);
   c+=chainCloud(a.x*1024.,a.y,0,uLen.x,uT,rw,al); c+=chainCloud(a.z*1024.,a.w,1,uLen.y,uT,rw,al); c+=chainCloud(b.x*1024.,b.y,2,uLen.z,uT,rw,al); c+=chainCloud(b.z*1024.,b.w,3,uLen.w,uT,rw,al);
@@ -129,10 +140,10 @@ void main(){ vec2 r0=fragRef(); vec2 nuv0=(r0-uNebRect.xy)/uNebRect.zw; o=vec4(0
   c+=back*0.36;
   float disc=discAtt(r0);
   vec2 ee=vec2(uNebRect.x+uNebRect.z-r0.x,uNebRect.y+uNebRect.w-r0.y); float feather=smoothstep(0.,80.,ee.x)*smoothstep(0.,80.,ee.y);   // no hard edge where the baked cloud map ends
-  o=vec4(c*uGain*feather*mix(0.15,1.,disc),1.); }`);
+  o=vec4(c*uGain*(1.+uCurK.z*cwN)*feather*mix(0.15,1.,disc),1.); }`);
 
 // ---------------------------------------------------------------------------------------------------- plasma strands
-export const STRAND_VS = V(HEAD + LAYER_GLSL + NOISE_GLSL + /* glsl */ `
+export const STRAND_VS = V(HEAD + LAYER_GLSL + NOISE_GLSL + CURSOR_GLSL + /* glsl */ `
 uniform sampler2D uGuide,uGuide2; uniform float uBodyW,uPass,uMinW;
 in vec4 aA; in vec4 aB; in vec4 aC; in vec4 aD;
 out float vV; out float vS; out float vI; out float vTint; out float vSeed; out float vAlive; out vec2 vRef; out float vHue;
@@ -158,13 +169,16 @@ void main(){
   float off=(lat*pinch+mea*(0.42*abs(lat)+6.0))*sh*breathe;
   off+=(noise3(vec3(s*7.5*(0.6+0.4*aC.y),seed*0.013,uT*0.11*sp))-0.5)*2.0*aC.x*0.8*sin(PI*q);
   vec2 P=G.xy+N*off;
+  float cwS=curW(P);   // cursor: strands near it bend with the same gentle swirl as the clouds and wobble slowly
+  { vec2 cd=P-uCur.xy; float an=cwS*uCurK.x; float ca=cos(an), sa=sin(an);
+    P+=(vec2(ca*cd.x-sa*cd.y,sa*cd.x+ca*cd.y)-cd)+(vec2(noise3(vec3(P*0.018,uT*0.16)),noise3(vec3(P*0.018+vec2(6.1,2.3),uT*0.14)))-0.5)*2.*uCurK.y*cwS; }
   float tp=pow(max(sin(PI*q),0.),0.7); float wd=aB.x*G.z*tp*(1.+0.22*sin(TAU*3.*s+seed+uT*0.4));
   wd*=uBodyW;
   float wdEff=max(wd,uMinW*tp); float widen=wd/max(wdEff,1e-4); wd=wdEff;
   vec2 pos=P+N*side*0.5*wd;
   gl_Position=vec4(refToClip(pos),0.,1.);
   vV=side; vS=s; vTint=aC.w; vSeed=seed; vAlive=alive; vRef=pos; vHue=hueAt(g,s);
-  vI=aB.y*G.w*alive*(0.35+0.65*tp)*widen;
+  vI=aB.y*G.w*alive*(0.35+0.65*tp)*widen*(1.+uCurK.w*cwS);
 }`);
 
 export const STRAND_FS = F(HEAD + LAYER_GLSL + /* glsl */ `
