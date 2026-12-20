@@ -308,5 +308,3 @@ export function Backdrop({ starsInShader = false }: { starsInShader?: boolean })
     );
 }
 
-
-//git commit -m "chore: checkpoint arrival scene before nebula refinement"
