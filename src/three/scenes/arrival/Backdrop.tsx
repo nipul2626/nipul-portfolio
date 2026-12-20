@@ -155,8 +155,8 @@ export function Backdrop({ starsInShader = false }: { starsInShader?: boolean })
     const setState = useCallback(
         (t: number) => {
             const u = pass.material.uniforms;
-            spinInto(u.uGeo.value as THREE.Matrix3, wave(t, MOTION.earth.surface));
-            spinInto(u.uGeoCloud.value as THREE.Matrix3, wave(t, MOTION.earth.cloud));
+            spinInto(u.uGeo.value as THREE.Matrix3, wave(t * MOTION.earth.speed, MOTION.earth.surface));
+            spinInto(u.uGeoCloud.value as THREE.Matrix3, wave(t * MOTION.earth.speed, MOTION.earth.cloud));
             const [r, g, b] = MOTION.atmosphere.scatter;
             (u.uAtm.value as THREE.Vector3).set(1 + wave(t, r), 1 + wave(t, g), 1 + wave(t, b));
             u.uRimG.value = 1 + wave(t, MOTION.atmosphere.rim);
