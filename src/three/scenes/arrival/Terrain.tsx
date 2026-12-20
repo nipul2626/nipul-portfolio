@@ -4,6 +4,8 @@ import { useEffect, useMemo } from "react";
 import { useLoader, useThree } from "@react-three/fiber";
 import * as THREE from "three";
 import { ASSETS, CENTRE, PXU, TERRAIN } from "@/config/arrival";
+import { FX_CONSUMER_GLSL } from "./effects/fxShaders";
+import { FX_UNIFORMS } from "./effects/fxBus";
 
 const VERT = /* glsl */ `
 attribute vec2 aTexel;
@@ -23,13 +25,17 @@ void main() {
 
 // The picture coordinate comes from the surface point seen from the approved camera, not from interpolated vertex coordinates, so it is
 // exact at rest even across a jump between near rock and far mountains, and stays attached to the rock when the camera moves.
+// 2D: the cosmic effects that fall on the terrain (blue-white luminescence, haze, bloom of the lit rock edges) are added to the picture
+// colour here, at the design pixel of this surface point, so they stay attached to the rock. With the effects off this is the plain picture.
 const FRAG = /* glsl */ `
 uniform sampler2D uColour;
 uniform vec2 uDepthSize; uniform vec2 uOrigin; uniform vec2 uCentre; uniform float uPxu;
 varying vec3 vP;
+${FX_CONSUMER_GLSL}
 void main() {
   vec2 px = vec2(uCentre.x + vP.x / (-vP.z) / uPxu, uCentre.y - vP.y / (-vP.z) / uPxu);
-  gl_FragColor = texture2D(uColour, (px - uOrigin) / uDepthSize);   // straight colour and coverage, already tone mapped and encoded
+  vec4 c = texture2D(uColour, (px - uOrigin) / uDepthSize);   // straight colour and coverage, already tone mapped and encoded
+  gl_FragColor = vec4(fxComposite(c.rgb, px), c.a);
 }`;
 
 /**
@@ -109,6 +115,7 @@ export function Terrain() {
                 uCentre: { value: new THREE.Vector2(CENTRE.x, CENTRE.y) },
                 uPxu: { value: PXU },
                 uRange: { value: TERRAIN.depthRange },
+                ...FX_UNIFORMS,
             },
         });
         return { geometry: g, material: m };
