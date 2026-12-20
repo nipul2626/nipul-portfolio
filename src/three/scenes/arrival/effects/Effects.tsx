@@ -6,6 +6,7 @@ import * as THREE from "three";
 import { ASSETS, DESIGN, EFFECTS } from "@/config/arrival";
 import { useExperience, type Quality } from "@/state/experience";
 import { motion } from "../motion";
+import { cursorField } from "../interaction";
 import { reviewParams } from "../review";
 import { fxBus } from "./fxBus";
 import { EffectsRig } from "./fxRig";
@@ -87,6 +88,8 @@ export function Effects() {
     useFrame((_, delta) => {
         if (!rig || failed.current) return;
         try {
+            // The nebula answers the cursor (and only the nebula: nothing in the picture moves with it). Zero under reduced motion.
+            rig.setCursor(cursorField.x, cursorField.y, useExperience.getState().reducedMotion ? 0 : cursorField.presence, delta);
             rig.update(motion.t + EFFECTS.timeOffset);
             if (fxBus.on.value < 0.5 && rig.ready) fxBus.on.value = 1;
             if (adapt && !motion.frozen && motion.rate > 0.5) rig.watch(delta);
