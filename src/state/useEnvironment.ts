@@ -1,7 +1,6 @@
 "use client";
 
 import { useEffect } from "react";
-import gsap from "gsap";
 import { isChapterId, isChapterReady } from "@/config/chapters";
 import { pointer, useExperience, type Quality } from "./experience";
 
@@ -13,33 +12,25 @@ function detectQuality(): Quality {
   return "high";
 }
 
-/** How long the camera and layers take to glide back to centre after the cursor leaves the window. */
-const RECOVER_SECONDS = 1.6;
-
 /** Browser-side wiring: device tier, reduced motion, pointer and URL hash. */
 export function useEnvironment() {
   useEffect(() => {
     const motion = matchMedia("(prefers-reduced-motion: reduce)");
     const onMotion = () => useExperience.setState({ reducedMotion: motion.matches });
 
-    let recover: gsap.core.Tween | null = null;
+    // The cursor is recorded in `rawX` / `rawY` only. `pointer.x` / `pointer.y` (the camera parallax input the Phase 1 director reads) are
+    // deliberately never set: the Arrival environment does not move with the cursor. Things that answer the cursor (the astronaut, its
+    // particles, the nebula) read `rawX` / `rawY` / `active` and ease themselves back when `active` turns false.
     const onPointer = (e: PointerEvent) => {
-      // A finger is not a cursor: touching the screen must not jerk the camera to wherever the tap landed.
+      // A finger is not a cursor.
       if (e.pointerType === "touch") return;
-      recover?.kill();
-      recover = null;
       pointer.active = true;
       pointer.rawX = (e.clientX / window.innerWidth) * 2 - 1;
       pointer.rawY = 1 - (e.clientY / window.innerHeight) * 2;
-      pointer.x = pointer.rawX;
-      pointer.y = pointer.rawY;
     };
-    // The cursor left the window (or the tab lost focus): do not leave the scene leaning toward the last position it saw.
+    // The cursor left the window (or the tab lost focus): whatever was answering it lets go on its own.
     const release = () => {
-      if (!pointer.active) return;
       pointer.active = false;
-      recover?.kill();
-      recover = gsap.to(pointer, { x: 0, y: 0, duration: RECOVER_SECONDS, ease: "power2.out", overwrite: true });
     };
     const onLeave = (e: MouseEvent) => {
       if (e.relatedTarget === null) release();
@@ -71,7 +62,6 @@ export function useEnvironment() {
     document.addEventListener("visibilitychange", onVisibility);
     window.addEventListener("hashchange", onHashChange);
     return () => {
-      recover?.kill();
       motion.removeEventListener("change", onMotion);
       window.removeEventListener("pointermove", onPointer);
       window.removeEventListener("pointerdown", onPointer);
