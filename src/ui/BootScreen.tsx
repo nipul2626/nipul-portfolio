@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import { arrivalShown, beginDirect, preloadSoundtrack, readSoundPreference, saveSoundPreference, unlock } from "@/audio/soundtrack";
 import { OPENING } from "@/config/opening";
 import { watchReadiness } from "@/state/loadProgress";
 import { useExperience, type Notice } from "@/state/experience";
@@ -22,6 +23,9 @@ const mb = (bytes: number) => (bytes / 1_000_000).toFixed(1);
  * 3B: while the cinematic plays (`data-cinema`, set to the kind), the boot layer turns see-through. In both the full and the short (return
  * visit) cinematic each element (the 100% line, the two lines, the brackets, the letters) hands its light to its own particles drawn on the
  * canvas, and the opening scene fades it on the opening's clock (three/scenes/opening). SKIP INTRO (bottom right) and Escape skip the first-visit cinematic (D2).
+ *
+ * 3C: ENTER (and Enter or Space) unlocks the audio inside the press, so the score can start; ENTER WITHOUT SOUND creates no audio at all.
+ * Both remember the choice. When the visitor's last choice was no sound, the focus starts on ENTER WITHOUT SOUND, so Enter keeps it.
  */
 export function BootScreen() {
     const intro = useExperience((s) => s.intro);
@@ -39,10 +43,13 @@ export function BootScreen() {
     const [gone, setGone] = useState(false);
     const [peek, setPeek] = useState(false);
     const enterRef = useRef<HTMLButtonElement>(null);
+    const quietRef = useRef<HTMLButtonElement>(null);
     const deferred = useRef<string[]>([]);
 
     // Loading measurement, and the D8 slow-loading steps.
     useEffect(() => {
+        // 3C: a first visit fetches and decodes the opening's audio during the boot (it never holds the boot for long).
+        preloadSoundtrack(!hasSeenOpening());
         const stop = watchReadiness();
         const slowTimer = window.setTimeout(() => setSlow(true), OPENING.slowSeconds * 1000);
         const nowTimer = window.setTimeout(() => setEnterNow(true), OPENING.enterNowSeconds * 1000);
@@ -80,7 +87,7 @@ export function BootScreen() {
     useEffect(() => {
         if (!settled || loadState !== "ready" || intro !== "boot") return;
         if (seen) startOpening(defaultKind(), false);
-        else enterRef.current?.focus({ preventScroll: true });
+        else (readSoundPreference() === false ? quietRef : enterRef).current?.focus({ preventScroll: true });
     }, [settled, loadState, intro, seen]);
     const seenRef = useRef(false);
     seenRef.current = seen;
@@ -90,7 +97,10 @@ export function BootScreen() {
     // ENTER NOW: the page now; Arrival fades in from behind the veil once it is ready.
     useEffect(() => {
         if (veil !== "on") return;
-        if (loadState === "ready") setVeil("leaving");
+        if (loadState === "ready") {
+            setVeil("leaving");
+            arrivalShown();
+        }
         if (loadState === "failed") setFailureShown(true);
     }, [veil, loadState]);
 
@@ -128,12 +138,19 @@ export function BootScreen() {
         return () => canvas?.removeEventListener("webglcontextlost", onLost);
     }, [loadState]);
 
+    // Both run inside the visitor's press, which is what lets the browser start audio.
     const enter = (sound: boolean) => {
-        const { reducedMotion } = useExperience.getState();
-        startOpening(reducedMotion ? "reduced" : "full", sound);
+        const { reducedMotion, intro: phase } = useExperience.getState();
+        if (phase !== "boot") return;
+        saveSoundPreference(sound);
+        const audio = sound && unlock();
+        startOpening(reducedMotion ? "reduced" : "full", audio);
     };
     const enterImmediately = () => {
-        useExperience.setState({ introKind: "direct", soundOn: true });
+        // ENTER NOW keeps the visitor's last choice (sound, unless they chose none before).
+        const sound = readSoundPreference() !== false && unlock();
+        useExperience.setState({ introKind: "direct", soundOn: sound });
+        beginDirect(sound);
         setVeil("on");
         finishOpening();
     };
@@ -230,7 +247,13 @@ export function BootScreen() {
                                         >
                                             {OPENING.text.enter}
                                         </button>
-                                        <button type="button" className="boot-quiet" disabled={intro !== "boot"} onClick={() => enter(false)}>
+                                        <button
+                                            ref={quietRef}
+                                            type="button"
+                                            className="boot-quiet"
+                                            disabled={intro !== "boot"}
+                                            onClick={() => enter(false)}
+                                        >
                                             {OPENING.text.enterSilent}
                                         </button>
                                     </div>
