@@ -35,8 +35,10 @@ interface ExperienceState {
     totalBytes: number;
     /** An optional Arrival layer (stars and effects, floating rocks) could not load; the rest of the scene is shown. */
     optionalFailed: boolean;
-    /** The visitor's sound choice (ENTER or ENTER WITHOUT SOUND). The soundtrack itself arrives in Phase 3C. */
+    /** The visitor's sound choice (ENTER, ENTER WITHOUT SOUND, the sound control). Phase 3C: audio/soundtrack.ts plays it. */
     soundOn: boolean;
+    /** Phase 3C: false when this browser cannot play the soundtrack (no Web Audio, a missing or undecodable file). The visit is silent. */
+    audioAvailable: boolean;
     /**
      * Holds Arrival's shared clock (motion.t) at 0 until the opening reveals the scene. True from the very first state, so it is already on
      * when the Arrival scene mounts. Cleared by releaseClock(), and always by setIntro("reveal") or setIntro("done").
@@ -81,6 +83,7 @@ export const useExperience = create<ExperienceState>((set) => ({
     totalBytes: 0,
     optionalFailed: false,
     soundOn: false,
+    audioAvailable: true,
     clockHold: true,
     introSkipped: false,
     goTo: (id, instant = false) =>
