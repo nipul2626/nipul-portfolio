@@ -19,9 +19,9 @@ const mb = (bytes: number) => (bytes / 1_000_000).toFixed(1);
  * Layers: `.boot` covers the whole page (above the nav) while it is up. `.boot-veil` covers only the 3D stage, below the nav and the hero,
  * and is used when the page must be shown before Arrival is (ENTER NOW, essential failure).
  *
- * 3B: while the cinematic plays (`data-cinema`), the boot layer turns see-through, its lines fade and its mark shrinks slightly and hands
- * over to the particle mark drawn on the canvas (three/scenes/opening). SKIP INTRO (bottom right) and Escape skip the first-visit
- * cinematic (D2).
+ * 3B: while the cinematic plays (`data-cinema`, set to the kind), the boot layer turns see-through. In both the full and the short (return
+ * visit) cinematic each element (the 100% line, the two lines, the brackets, the letters) hands its light to its own particles drawn on the
+ * canvas, and the opening scene fades it on the opening's clock (three/scenes/opening). SKIP INTRO (bottom right) and Escape skip the first-visit cinematic (D2).
  */
 export function BootScreen() {
     const intro = useExperience((s) => s.intro);
@@ -70,12 +70,22 @@ export function BootScreen() {
     useEffect(() => {
         setSeen(hasSeenOpening());
     }, []);
+    // 3B rework: at ready the line fills to a real 100% and stays; after a deliberate pause, ENTER appears below it (or a return visit starts).
+    const [settled, setSettled] = useState(false);
     useEffect(() => {
-        if (loadState === "ready" && intro === "boot" && seen) startOpening(defaultKind(), false);
-        if (loadState === "ready" && intro === "boot" && !seen) enterRef.current?.focus({ preventScroll: true });
-    }, [loadState, intro, seen]);
+        if (loadState !== "ready") return;
+        const timer = window.setTimeout(() => setSettled(true), (OPENING.readyFillSeconds + OPENING.readyPauseSeconds) * 1000);
+        return () => window.clearTimeout(timer);
+    }, [loadState]);
+    useEffect(() => {
+        if (!settled || loadState !== "ready" || intro !== "boot") return;
+        if (seen) startOpening(defaultKind(), false);
+        else enterRef.current?.focus({ preventScroll: true });
+    }, [settled, loadState, intro, seen]);
     const seenRef = useRef(false);
     seenRef.current = seen;
+    const settledRef = useRef(false);
+    settledRef.current = settled;
 
     // ENTER NOW: the page now; Arrival fades in from behind the veil once it is ready.
     useEffect(() => {
@@ -134,7 +144,7 @@ export function BootScreen() {
             if (e.ctrlKey || e.metaKey || e.altKey) return;
             const { intro: phase, loadState: load } = useExperience.getState();
             if (e.key === "Escape" && phase === "playing") skipOpening();
-            if ((e.key === "Enter" || e.key === " ") && phase === "boot" && load === "ready" && !seenRef.current) {
+            if ((e.key === "Enter" || e.key === " ") && phase === "boot" && load === "ready" && settledRef.current && !seenRef.current) {
                 if (e.target instanceof HTMLButtonElement || e.target instanceof HTMLAnchorElement) return;
                 e.preventDefault();
                 enter(true);
@@ -166,7 +176,7 @@ export function BootScreen() {
                 <div
                     className="boot"
                     data-leaving={leaving ? "" : undefined}
-                    data-cinema={cinema ? "" : undefined}
+                    data-cinema={cinema ? introKind : undefined}
                     data-peek={peek ? "" : undefined}
                     aria-hidden={leaving || cinema || undefined}
                 >
@@ -194,15 +204,6 @@ export function BootScreen() {
                                     <button type="button" className="boot-enter" onClick={() => window.location.reload()}>
                                         {OPENING.text.reload}
                                     </button>
-                                ) : ready && !seen && intro === "boot" ? (
-                                    <div className="boot-actions">
-                                        <button ref={enterRef} type="button" className="boot-enter" onClick={() => enter(true)}>
-                                            {OPENING.text.enter}
-                                        </button>
-                                        <button type="button" className="boot-quiet" onClick={() => enter(false)}>
-                                            {OPENING.text.enterSilent}
-                                        </button>
-                                    </div>
                                 ) : (
                                     <div
                                         className="boot-progress"
@@ -213,6 +214,25 @@ export function BootScreen() {
                                         aria-valuenow={Math.round(progress * 100)}
                                     >
                                         <i style={{ transform: `scaleX(${progress})` }} />
+                                    </div>
+                                )}
+                            </div>
+                            {/* Always takes its room, so nothing moves when ENTER appears. */}
+                            <div className="boot-ready">
+                                {ready && settled && !seen && (intro === "boot" || cinema) && (
+                                    <div className="boot-actions">
+                                        <button
+                                            ref={enterRef}
+                                            type="button"
+                                            className="boot-enter"
+                                            disabled={intro !== "boot"}
+                                            onClick={() => enter(true)}
+                                        >
+                                            {OPENING.text.enter}
+                                        </button>
+                                        <button type="button" className="boot-quiet" disabled={intro !== "boot"} onClick={() => enter(false)}>
+                                            {OPENING.text.enterSilent}
+                                        </button>
                                     </div>
                                 )}
                             </div>
