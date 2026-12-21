@@ -10,6 +10,11 @@
  *   - the effects report ready, or have had `effectsWaitSeconds` to do so (a device without float targets keeps the plain picture),
  *   - the fonts are loaded, and the boot screen has been up for `minBootSeconds`.
  * The number shown never runs ahead of what has arrived, and it only reaches 1 when all of the above are true.
+ *
+ * 3B rework: the bar is weighted by stage, so it keeps moving through the work that follows the last download (building the scene,
+ * decoding images, compiling shaders) instead of waiting at 99%. Files are 85% of the bar (by their real sizes; a failed file counts as
+ * finished, since its loading is over), and the scene commit, the first planet draw and the effects' first frame are 5% each. Every
+ * share is added only when its event has happened. In development, each gate logs the moment it opened.
  */
 import { DefaultLoadingManager } from "three";
 import { ARRIVAL_FILES, OPENING, type TrackedFile } from "@/config/opening";
@@ -21,6 +26,26 @@ const TOTAL_BYTES = ARRIVAL_FILES.reduce((sum, f) => sum + f.bytes, 0);
 const settled = new Set<string>();
 const failed = new Set<string>();
 let loadedBytes = 0;
+let settledBytes = 0;
+/** The shares of the bar (they add up to 1). */
+const SHARE = { files: 0.85, committed: 0.05, planet: 0.05, effects: 0.05 } as const;
+const gates = { committed: false, planet: false, effects: false };
+const bootStart = typeof performance !== "undefined" ? performance.now() : 0;
+
+function logGate(name: string) {
+    if (process.env.NODE_ENV !== "production") {
+        console.info(`[opening] gate: ${name} at ${((performance.now() - bootStart) / 1000).toFixed(2)} s`);
+    }
+}
+
+function progressNow() {
+    return (
+        SHARE.files * (settledBytes / TOTAL_BYTES) +
+        (gates.committed ? SHARE.committed : 0) +
+        (gates.planet ? SHARE.planet : 0) +
+        (gates.effects ? SHARE.effects : 0)
+    );
+}
 let committed = false;
 let installed = false;
 let watching = false;
@@ -38,8 +63,8 @@ function trackedPath(url: string): string | undefined {
 function publish() {
     const { loadState } = useExperience.getState();
     if (loadState !== "loading") return;
-    // Until every readiness condition holds, the line stops just short of full even when all bytes are in.
-    useExperience.setState({ loadedBytes, loadProgress: Math.min(loadedBytes / TOTAL_BYTES, 0.99) });
+    // Until every readiness condition holds (minimum time and fonts included), the line stays just short of full.
+    useExperience.setState({ loadedBytes, loadProgress: Math.min(progressNow(), 0.995) });
 }
 
 function itemEnded(url: string) {
@@ -50,7 +75,10 @@ function itemEnded(url: string) {
     }
     if (!path || settled.has(path)) return;
     settled.add(path);
-    if (!failed.has(path)) loadedBytes += byPath.get(path)!.bytes;
+    const bytes = byPath.get(path)!.bytes;
+    settledBytes += bytes;
+    if (!failed.has(path)) loadedBytes += bytes;
+    if (settled.size === ARRIVAL_FILES.length) logGate("all files finished");
     publish();
 }
 
@@ -89,7 +117,11 @@ install();
 
 /** Called by the SceneDirector when a chapter scene's Suspense has resolved and its first tree is committed. */
 export function markSceneCommitted(id: string) {
-    if (id === "arrival") committed = true;
+    if (id !== "arrival" || committed) return;
+    committed = true;
+    gates.committed = true;
+    logGate("Arrival scene committed");
+    publish();
 }
 
 function supportsWebGL2() {
@@ -138,7 +170,12 @@ export function watchReadiness(): () => void {
 
         const canvas = document.querySelector<HTMLCanvasElement>(".stage-layer canvas");
         if (canvas?.dataset.arrivalBackdrop !== "ready") return;
-        if (!planetAt) planetAt = performance.now();
+        if (!planetAt) {
+            planetAt = performance.now();
+            gates.planet = true;
+            logGate("planet drawn");
+            publish();
+        }
 
         // The effects bus is read only (same module instance as the scene's), loaded once the scene is in.
         if (!fxRequested) {
@@ -148,7 +185,12 @@ export function watchReadiness(): () => void {
         const effectsIn = fx !== null && fx.on.value >= 0.5;
         const waited = (performance.now() - planetAt) / 1000 >= OPENING.effectsWaitSeconds;
         if (!effectsIn && !waited) return;
+        if (!gates.effects) {
+            gates.effects = true;
+            logGate(effectsIn ? "effects ready" : "effects not ready in time: plain picture");
+        }
 
+        logGate("ready (100%)");
         useExperience.setState({ loadState: "ready", loadProgress: 1, loadedBytes });
         stop();
     };
