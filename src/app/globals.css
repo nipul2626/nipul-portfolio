@@ -338,13 +338,15 @@ a:focus-visible, button:focus-visible {
 }
 
 /* ---------- Phase 3B: the cinematic ---------- */
-/* The cinematic plays on the canvas: the boot layer turns see-through, its lines fade, and its mark shrinks slightly (storyboard frame 02)
-   while the particle mark appears in its place. Nothing on it can be clicked. */
+/* The cinematic plays on the canvas: the boot layer turns see-through and nothing on it can be clicked. In the full cinematic every element
+   stays where it is and hands its light to its own particles; the opening scene fades each one on the opening's clock (inline opacity).
+   The return visit's short version does the same, faster. */
 .boot-info { display: flex; flex-direction: column; align-items: center; }
 .boot[data-cinema] { background: transparent; pointer-events: none; transition: background-color 0.4s ease-out, opacity 1.2s ease-in-out, visibility 0s linear 0s; }
 .boot[data-cinema][data-leaving] { transition: opacity 0.4s ease-out, visibility 0s linear 0.4s; }
-.boot[data-cinema] .boot-info { opacity: 0; transition: opacity 0.4s ease-out; }
-.boot[data-cinema] .boot-mark { opacity: 0; transform: scale(0.92); transition: transform 0.8s cubic-bezier(0.2, 0.7, 0.2, 1), opacity 0.45s ease-in 0.4s; }
+
+/* 3B rework: the line stays at 100% when loading is done; ENTER appears below it after a pause, in a row that always keeps its room. */
+.boot-ready { margin-top: max(6px, calc(8 * var(--u))); height: max(40px, calc(40 * var(--u))); display: grid; place-items: center; }
 
 /* D2: SKIP INTRO, bottom right, from the start of Form. */
 .boot-skip {
