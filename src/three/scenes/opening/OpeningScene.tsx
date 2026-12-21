@@ -1,15 +1,19 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
-import { useFrame, useThree } from "@react-three/fiber";
+import { Suspense, useCallback, useEffect, useRef, useState } from "react";
+import { useFrame, useLoader, useThree } from "@react-three/fiber";
 import * as THREE from "three";
+import { ASSETS } from "@/config/arrival";
 import { OPENING } from "@/config/opening";
 import { useExperience } from "@/state/experience";
+import { SceneBoundary } from "../../SceneBoundary";
 import { framing } from "../arrival/interaction";
+import { motion } from "../arrival/motion";
 import { reviewParams } from "../arrival/review";
 import { createBlackHole, type BlackHole } from "./blackHole";
 import { sampleBoot } from "./markPoints";
 import { createMatter, type FieldState, type Matter } from "./matter";
+import { createPlanetSphere, type PlanetSphere } from "./planetSphere";
 import { drawChaptersForCopy, openingView } from "./timeline";
 import { createWorld, type World } from "./world";
 
@@ -20,15 +24,17 @@ import { createWorld, type World } from "./world";
  * It never touches the camera, FramingRig or anything of Arrival's. At ENTER it reads the boot screen as it is on screen (markPoints.ts)
  * and puts one particle field (matter.ts) exactly on it; from then on everything, including the fading of the boot screen's own elements as
  * their particles take over, is a function of the opening's one clock (timeline.ts) and the stage map in config/opening.ts:
- *  - full: Dissolve, Form and Enter around the black hole (blackHole.ts); inside the horizon the same matter becomes the passage toward the
- *    sunrise, Arrival appears in the flare as a copy of its own held frame (world.ts) and emerges while the matter settles into its nebula;
- *  - short (return visits): the boot screen streams straight into the passage, then the same emergence, shortened.
+ *  - full: Dissolve, Form and Enter around the black hole (blackHole.ts); as the viewer nears the horizon the same matter becomes the
+ *    passage, first seen inside the hole, then all around; the whole Earth appears far ahead (planetSphere.ts, Arrival's own planet
+ *    shader) and is approached, and Arrival emerges around it (world.ts) while the matter settles into its nebula;
+ *  - short (return visits): the boot screen streams straight into the passage, then the same arrival, shortened.
  * At `arrivalVisible` (the reveal) the world layer stops on a frame identical to the live one, Arrival is drawn again and its clock is
  * released; the matter fades out by the end, and the scene unmounts.
  *
  * It runs once a frame at priority -5: after Arrival's clock (-100), FramingRig (-95) and effects (-60), and never positive, so R3F keeps
- * rendering. Before the scene is drawn it renders the matter's light into its own targets; the scene then draws, after Arrival, the copy
- * probe (8999), the world layer, the hole's composite, the flare and the sharp particles.
+ * rendering. Before the scene is drawn it renders the matter's light into its own targets (and, once, under the boot screen, the whole
+ * Earth); the scene then draws the backdrop's copy probe (-29, right after Arrival's backdrop), and after Arrival the frame's copy probe
+ * (8999), the world layer, the hole's composite, the flare and the sharp particles.
  */
 
 const ORDER = { world: 9000, composite: 9001, flare: 9002, sparks: 9003 };
@@ -99,6 +105,13 @@ interface Parts {
     world: World;
 }
 
+/** Arrival's own planet textures (the same request as its backdrop's, so the same, already loaded objects; only read here). */
+function PlanetTextures({ onLoad }: { onLoad: (textures: THREE.Texture[]) => void }) {
+    const textures = useLoader(THREE.TextureLoader, [ASSETS.planet.day, ASSETS.planet.night, ASSETS.planet.pack, ASSETS.planet.net]);
+    useEffect(() => onLoad(textures), [textures, onLoad]);
+    return null;
+}
+
 export default function OpeningScene() {
     const gl = useThree((s) => s.gl);
     const group = useRef<THREE.Group>(null);
@@ -111,6 +124,8 @@ export default function OpeningScene() {
     const frame = useRef(new THREE.Vector4());
     /** Whether the copies of Arrival's frame have been asked for since the opening started. */
     const copied = useRef(false);
+    const [planetTextures, setPlanetTextures] = useState<THREE.Texture[] | null>(null);
+    const sphere = useRef<PlanetSphere | null>(null);
 
     // Built and disposed by the same effect (so React's development replay of effects cannot leave disposed objects in use).
     useEffect(() => {
@@ -136,6 +151,26 @@ export default function OpeningScene() {
         };
     }, []);
 
+    // The whole Earth, for the approach: built when Arrival's planet textures are there, freed with the scene (the textures are Arrival's).
+    useEffect(() => {
+        if (!parts || !planetTextures) return;
+        const s = createPlanetSphere(planetTextures, useExperience.getState().quality);
+        sphere.current = s;
+        const canvas = gl.domElement;
+        const redraw = () => {
+            s.reset();
+            parts.world.setSphere(null);
+        };
+        canvas.addEventListener("webglcontextrestored", redraw);
+        return () => {
+            canvas.removeEventListener("webglcontextrestored", redraw);
+            parts.world.setSphere(null);
+            sphere.current = null;
+            s.dispose();
+        };
+    }, [parts, planetTextures, gl]);
+    const onPlanetTextures = useCallback((textures: THREE.Texture[]) => setPlanetTextures(textures), []);
+
     /** The distance from a point to the farthest corner of the visible window (design px). */
     const farCorner = (x: number, y: number) =>
         Math.max(
@@ -156,7 +191,7 @@ export default function OpeningScene() {
         const total = Math.log(zh) - M.drift * (S.horizon - S.form[0]);
         return Math.exp(drift + total * Math.pow(enterProgress(tt), M.pull));
     };
-    /** The journey at time t: the passage's distance, turn and vanishing point (from the hole to the sunrise), and the world's size. */
+    /** The journey at time t: the passage's distance, turn and vanishing point (from the hole to the sunrise). */
     const journeyAt = (kind: Kind, t: number) => {
         const K = stagesOf(kind);
         const J = K.journey;
@@ -166,10 +201,9 @@ export default function OpeningScene() {
         const drift = smooth(t, J.drift[0], J.drift[1]);
         return {
             travel: travelAt[kind](t),
-            turn: PASSAGE_TURN * Math.max(0, t - J.tunnelIn[0]),
+            turn: PASSAGE_TURN * Math.max(0, t - J.interior[0]),
             vpx: hx + (OPENING.sunrise.x - hx) * drift,
             vpy: hy + (OPENING.sunrise.y - hy) * drift,
-            scale: Math.exp(Math.log(J.scale[2]) * (1 - smooth(t, J.scale[0], J.scale[1]))),
         };
     };
     const stateAt = (kind: Kind, t: number, zh: number): FieldState => {
@@ -246,6 +280,10 @@ export default function OpeningScene() {
         const J = K.journey;
         const t = view.time;
 
+        // The whole Earth, drawn once, a band a frame, as soon as Arrival's backdrop has drawn its first picture (so its textures are set up).
+        const s = sphere.current;
+        if (s && !s.done() && gl.domElement.dataset.arrivalBackdrop === "ready" && s.drawBand(gl, motion.t)) world.setSphere(s.texture);
+
         // Copies of Arrival's held frame (world.ts), with and without its effects: as the opening starts (Arrival has then been drawn, held,
         // under the boot screen since loading finished), again after a resize, and the full one every frame from `liveFrom` to the handoff.
         // On those frames Arrival is drawn under the opening's opaque layers; once Arrival shows itself (after the handoff or a skip)
@@ -286,18 +324,23 @@ export default function OpeningScene() {
         mu.uFade.value = fade;
         mu.uBright.value = 1.35 * (1 + 0.4 * enter);
 
-        // The journey: the passage's vanishing point drifts from the hole to the sunrise, and the world grows about the sunrise.
-        const sun = OPENING.sunrise;
-        const { vpx, vpy, scale } = now;
+        // The journey: the passage lights up inside the hole, the matter crosses into it, and its vanishing point drifts to the sunrise.
+        const { vpx, vpy } = now;
+        const hole0 = mu.uHole.value as THREE.Vector2;
         const sh = matter.shared;
-        (sh.uJourney.value as THREE.Vector4).set(K.horizon, J.tunnelIn[0], J.tunnelIn[1], tauAt(K.horizon));
+        (sh.uJourney.value as THREE.Vector4).set(K.horizon, 0, 0, tauAt(K.horizon));
+        (sh.uInterior.value as THREE.Vector2).set(J.interior[0], J.interior[1]);
+        (sh.uCross.value as THREE.Vector3).set(J.cross[0], J.cross[1], J.cross[2]);
+        sh.uTunnelFull.value = farCorner(hole0.x, hole0.y);
         (sh.uSettle.value as THREE.Vector4).set(J.settle[0], J.settle[1], J.settleFor, 0);
         (sh.uMatterOut.value as THREE.Vector2).set(J.matterOut[0], J.matterOut[1]);
 
-        // The hole, until the horizon (full only). Its composite is the whole picture until then; afterwards it only adds the matter's light.
+        // The hole (full only), until the last matter has crossed into the passage. Its composite is the whole picture until then (from
+        // the horizon its shadow covers the whole window, so it shows the passage on the void); afterwards it only adds the matter's light.
+        const crossed = J.cross[1] + J.cross[2];
         const k = field.current.k;
         const hu = hole.uniforms;
-        const holeOn = kind === "full" && t < K.horizon;
+        const holeOn = kind === "full" && t < crossed;
         hu.uShadow.value = holeOn ? k * now.shadow * now.zoom : 0;
         hu.uShadowF.value = now.shadow;
         hu.uZoomK.value = k * now.zoom;
@@ -315,23 +358,26 @@ export default function OpeningScene() {
         fu.uFlare.value = (t < f1 ? Math.pow(smooth(t, f0, f1), 2) : 1 - smooth(t, f1, f2)) * fade;
         fu.uSize.value = t < f1 ? 40 + 180 * smooth(t, f0, f1) : 220 - 190 * smooth(t, f1, f2);
 
-        // The world layer, from the horizon (from the start, on a return visit) to the handoff.
+        // The world layer, once the hole's composite stops being the whole picture, to the handoff.
         const wu = world.layerUniforms;
         const worldOn = !holeOn && t < K.arrivalVisible ? fade : 0;
-        wu.uScale.value = scale;
-        // The way out: a round mouth that stays inside the approaching world (so its edges are never seen), then sweeps past the corners.
-        const inscribed = Math.max(
-            0.2 * Math.min(framing.wd, framing.hd),
-            Math.min(sun.x - (framing.cx - framing.wd / 2), framing.cx + framing.wd / 2 - sun.x, sun.y - (framing.cy - framing.hd / 2), framing.cy + framing.hd / 2 - sun.y),
-        );
-        const [p0, p1, p2, p3] = J.portal;
-        const mouth = 0.9 * inscribed * scale * smooth(t, p0, p1);
-        wu.uPortal.value = mouth + (1.25 * farCorner(sun.x, sun.y) - mouth) * Math.pow(smooth(t, p2, p3), 1.5);
-        wu.uTones.value = smooth(t, J.tones[0], J.tones[1]);
+        // The whole Earth appears far ahead and is approached: it grows about its sunrise (the vanishing point), evenly in scale.
+        const [a0, a1, s0] = J.approach;
+        wu.uPlanet.value = smooth(t, J.planet[0], J.planet[1]);
+        wu.uScale.value = Math.exp(Math.log(s0) * (1 - smooth(t, a0, a1)));
+        wu.uBackIn.value = smooth(t, J.backIn[0], J.backIn[1]);
+        wu.uStars.value = smooth(t, J.stars[0], J.stars[1]);
         wu.uSunGlow.value = smooth(t, J.sunGlow[0], J.sunGlow[1]);
-        wu.uTerrain.value = smooth(t, J.terrain[0], J.terrain[1]);
-        wu.uAstronaut.value = smooth(t, J.astronaut[0], J.astronaut[1]);
         wu.uNebula.value = smooth(t, J.nebula[0], J.nebula[1]);
+        // The foreground rises into view from below and settles into its place, slowing as it arrives; its tones resolve as it settles.
+        const [g0, g1] = J.terrain;
+        const rise = 1 - Math.pow(1 - clamp01((t - g0) / (g1 - g0)), 3);
+        wu.uRise.value = (1 - rise) * 0.6 * framing.hd;
+        wu.uFgScale.value = 1 + 0.15 * (1 - rise);
+        wu.uTerrain.value = smooth(t, g0 + 0.3 * (g1 - g0), g1);
+        wu.uAstronaut.value = smooth(t, J.astronaut[0], J.astronaut[1]);
+        wu.uFgLight.value = smooth(t, J.foregroundLight[0], J.foregroundLight[1]);
+        wu.uFinal.value = smooth(t, J.final[0], J.final[1]);
         wu.uFade.value = worldOn;
 
         // The boot screen's elements hand their light to their particles, on this clock.
@@ -360,7 +406,8 @@ export default function OpeningScene() {
     if (!parts) return null;
     return (
         <>
-            {/* Outside the opening's group: it must run on every frame Arrival is copied, whatever the opening shows. */}
+            {/* Outside the opening's group: they must run on every frame Arrival is copied, whatever the opening shows. */}
+            <primitive object={parts.world.backProbe} />
             <primitive object={parts.world.probe} />
             <group ref={group} name="opening" visible={false}>
                 <primitive object={parts.world.layer} />
@@ -368,6 +415,12 @@ export default function OpeningScene() {
                 <primitive object={parts.world.flare} />
                 <primitive object={parts.matter.sparks} />
             </group>
+            {/* Its own boundary: if the textures cannot be had, the approach is drawn without the whole Earth, and nothing else changes. */}
+            <SceneBoundary fallback={null}>
+                <Suspense fallback={null}>
+                    <PlanetTextures onLoad={onPlanetTextures} />
+                </Suspense>
+            </SceneBoundary>
         </>
     );
 }
