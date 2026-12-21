@@ -233,3 +233,143 @@ a:focus-visible, button:focus-visible {
 @media (prefers-reduced-motion: reduce) {
   * { transition: none !important; animation: none !important; }
 }
+
+/* ---------- Phase 3: opening (boot screen, reveal gating) ---------- */
+/* The wrapper that carries data-intro (components/Experience.tsx) takes no part in the layout. */
+.intro-root { display: contents; }
+
+/* Until the reveal, the nav, hero and scroll prompt are invisible and out of the tab order. */
+.intro-root[data-intro="boot"] .nav, .intro-root[data-intro="playing"] .nav { visibility: hidden; opacity: 0; }
+.intro-root[data-intro="reveal"] .nav { transition: opacity 0.6s ease-out; }
+/* The hero waits for the end of the opening, then plays its approved hero-in (the animation starts when this rule stops applying). */
+.intro-root:not([data-intro="done"]) .hero, .intro-root:not([data-intro="done"]) .scroll-hint { visibility: hidden; animation: none; }
+
+.boot {
+  position: fixed; inset: 0; z-index: 30; display: grid; place-items: center; padding: 24px;
+  background: var(--color-void);
+  transition: opacity 1.2s ease-in-out, visibility 0s linear 0s;
+}
+.boot[data-leaving] { opacity: 0; visibility: hidden; pointer-events: none; transition: opacity 1.2s ease-in-out, visibility 0s linear 1.2s; }
+/* Development only (B): see the held Arrival scene through the boot screen. */
+.boot[data-peek] { background: rgb(3 2 6 / 0.2); }
+
+/* Covers only the 3D stage (below the nav and the hero): ENTER NOW and essential failures. */
+.boot-veil { position: fixed; inset: 0; z-index: 5; background: var(--color-void); pointer-events: none; transition: opacity 1.2s ease-in-out; }
+.boot-veil[data-leaving] { opacity: 0; }
+
+.boot-panel { display: flex; flex-direction: column; align-items: center; text-align: center; }
+
+.boot-mark {
+  position: relative; display: grid; place-items: center;
+  width: max(104px, calc(128 * var(--u))); height: max(72px, calc(88 * var(--u)));
+  font-weight: 700; font-size: max(40px, calc(54 * var(--u))); line-height: 1; letter-spacing: -0.01em;
+}
+.boot-mark span { animation: boot-fade 0.9s 0.25s ease-out both; }
+.boot-mark i {
+  position: absolute; width: max(16px, calc(20 * var(--u))); height: max(16px, calc(20 * var(--u)));
+  border: 0 solid rgb(255 178 98); filter: drop-shadow(0 0 5px rgb(255 138 42 / 0.55));
+  animation: boot-bracket 1s cubic-bezier(0.2, 0.7, 0.2, 1) both;
+}
+.boot-mark i:nth-of-type(1) { left: 0; top: 0; border-left-width: 1.5px; border-top-width: 1.5px; --dx: -14px; --dy: -14px; }
+.boot-mark i:nth-of-type(2) { right: 0; top: 0; border-right-width: 1.5px; border-top-width: 1.5px; --dx: 14px; --dy: -14px; animation-delay: 0.08s; }
+.boot-mark i:nth-of-type(3) { left: 0; bottom: 0; border-left-width: 1.5px; border-bottom-width: 1.5px; --dx: -14px; --dy: 14px; animation-delay: 0.16s; }
+.boot-mark i:nth-of-type(4) { right: 0; bottom: 0; border-right-width: 1.5px; border-bottom-width: 1.5px; --dx: 14px; --dy: 14px; animation-delay: 0.24s; }
+
+.boot-line, .boot-hint, .boot-status { margin: 0; text-transform: uppercase; }
+.boot-line {
+  margin-top: max(26px, calc(40 * var(--u))); max-width: 92vw;
+  font-weight: 600; font-size: max(11px, calc(13 * var(--u))); line-height: 1.6; letter-spacing: 0.42em; padding-left: 0.42em;
+  color: rgb(247 243 238 / 0.9); animation: boot-fade 0.8s 0.4s ease-out both;
+}
+.boot-line[role="alert"] { max-width: 40ch; letter-spacing: 0.2em; padding-left: 0.2em; }
+.boot-hint {
+  margin-top: max(10px, calc(14 * var(--u)));
+  font-weight: 500; font-size: max(9px, calc(9.6 * var(--u))); letter-spacing: 0.34em; padding-left: 0.34em;
+  color: rgb(247 243 238 / 0.55); animation: boot-fade 0.8s 0.55s ease-out both;
+}
+
+/* One slot, so the progress line and the ENTER controls replace each other without moving anything. */
+.boot-slot { margin-top: max(24px, calc(34 * var(--u))); height: max(40px, calc(40 * var(--u))); display: grid; place-items: center; }
+.boot-progress { position: relative; width: max(200px, calc(260 * var(--u))); height: 1px; overflow: hidden; background: rgb(247 243 238 / 0.14); }
+.boot-progress i {
+  position: absolute; inset: 0; transform-origin: left center;
+  background: linear-gradient(90deg, var(--color-ember), rgb(255 204 128));
+  box-shadow: 0 0 8px rgb(255 150 60 / 0.6);
+  transition: transform 0.5s ease-out; /* eases behind the measured value, never ahead of it */
+}
+
+.boot-actions { display: flex; align-items: center; gap: max(16px, calc(22 * var(--u))); animation: hero-in 0.6s ease-out both; }
+.boot-enter {
+  height: max(38px, calc(38 * var(--u))); padding: 0 max(22px, calc(28 * var(--u))) 0 calc(max(22px, calc(28 * var(--u))) + 0.3em);
+  border: 1px solid rgb(255 196 120 / 0.7); border-radius: var(--radius-ui);
+  font-weight: 700; font-size: max(10px, calc(11.6 * var(--u))); letter-spacing: 0.3em; text-transform: uppercase; white-space: nowrap;
+  transition: box-shadow 0.35s, border-color 0.35s, background-color 0.35s;
+}
+.boot-enter:hover { border-color: rgb(255 214 160); background: rgb(255 170 80 / 0.1); box-shadow: 0 0 18px 0 rgb(255 160 70 / 0.3); }
+.boot-quiet {
+  padding: 10px 4px; font-weight: 600; font-size: max(9.5px, calc(10.4 * var(--u))); letter-spacing: 0.22em; text-transform: uppercase;
+  white-space: nowrap; color: rgb(247 243 238 / 0.62); transition: color 0.3s;
+}
+.boot-quiet:hover { color: var(--color-ink); }
+.boot-now { margin-top: 6px; animation: hero-in 0.6s ease-out both; }
+
+.boot-status {
+  margin-top: max(10px, calc(14 * var(--u))); min-height: 1.5em;
+  font-weight: 500; font-size: max(9px, calc(9.6 * var(--u))); letter-spacing: 0.2em; color: rgb(247 243 238 / 0.5);
+}
+
+/* An essential failure, kept on screen after the page is shown (same look as the notices). */
+/* Sits above the notice region, so a notice never covers it. */
+.boot-alert-region { position: fixed; left: 0; right: 0; bottom: calc(26 * var(--u) + 76px); z-index: 40; display: flex; justify-content: center; padding: 0 16px; pointer-events: none; }
+.boot-alert {
+  pointer-events: auto; display: flex; align-items: center; gap: 16px; max-width: min(560px, 100%); margin: 0; padding: 12px 12px 12px 18px;
+  background: rgb(8 6 14 / 0.9); border: 1px solid rgb(255 190 110 / 0.35); border-radius: var(--radius-ui);
+  box-shadow: 0 8px 30px rgb(0 0 0 / 0.5), 0 0 18px rgb(255 150 60 / 0.12);
+  font-size: 12.5px; font-weight: 500; letter-spacing: 0.03em; line-height: 1.45;
+  animation: hero-in 0.45s ease-out both;
+}
+.boot-enter-small { flex: none; height: 34px; font-size: 10px; padding: 0 16px 0 calc(16px + 0.3em); }
+
+@keyframes boot-fade { from { opacity: 0; } }
+@keyframes boot-bracket { from { opacity: 0; transform: translate(var(--dx), var(--dy)); } }
+
+@media (max-width: 899px), (orientation: portrait) {
+  .boot-alert-region { bottom: 92px; }
+}
+
+/* ---------- Phase 3B: the cinematic ---------- */
+/* The cinematic plays on the canvas: the boot layer turns see-through, its lines fade, and its mark shrinks slightly (storyboard frame 02)
+   while the particle mark appears in its place. Nothing on it can be clicked. */
+.boot-info { display: flex; flex-direction: column; align-items: center; }
+.boot[data-cinema] { background: transparent; pointer-events: none; transition: background-color 0.4s ease-out, opacity 1.2s ease-in-out, visibility 0s linear 0s; }
+.boot[data-cinema][data-leaving] { transition: opacity 0.4s ease-out, visibility 0s linear 0.4s; }
+.boot[data-cinema] .boot-info { opacity: 0; transition: opacity 0.4s ease-out; }
+.boot[data-cinema] .boot-mark { opacity: 0; transform: scale(0.92); transition: transform 0.8s cubic-bezier(0.2, 0.7, 0.2, 1), opacity 0.45s ease-in 0.4s; }
+
+/* D2: SKIP INTRO, bottom right, from the start of Form. */
+.boot-skip {
+  position: fixed; right: calc(74 * var(--u)); bottom: calc(26 * var(--u)); z-index: 31;
+  padding: 10px 4px; font-weight: 600; font-size: max(9.5px, calc(10.4 * var(--u))); letter-spacing: 0.22em; text-transform: uppercase;
+  white-space: nowrap; color: rgb(247 243 238 / 0.62); transition: color 0.3s;
+  animation: boot-fade 0.6s 0.4s ease-out both;
+}
+.boot-skip:hover, .boot-skip:focus-visible { color: var(--color-ink); }
+
+/* The hero during the reveal: at about 30%, still, not clickable. At the end it rises to full with the approved hero-in curve, duration
+   and 10 px rise, starting from that 30% (the scroll prompt keeps its own hero-in, 0.35 s later). */
+.intro-root[data-intro="reveal"][data-hero="rise"] .hero { visibility: visible; animation: hero-peek 0.8s ease-out both; }
+.intro-root[data-intro="reveal"][data-hero="rise"] .hero a { pointer-events: none; }
+.intro-root[data-intro="done"][data-hero="rise"] .hero { animation-name: hero-rise; }
+@keyframes hero-peek { from { opacity: 0; transform: translateY(10px); } to { opacity: 0.3; transform: translateY(10px); } }
+@keyframes hero-rise { from { opacity: 0.3; transform: translateY(10px); } }
+
+@media (max-width: 899px), (orientation: portrait) {
+  .boot-skip { right: 16px; bottom: 20px; }
+}
+
+/* Reduced motion (D3): nothing draws in, but the boot screen still cross-fades onto Arrival over 1.2 s. */
+@media (prefers-reduced-motion: reduce) {
+  .boot { transition: opacity 1.2s ease-in-out, visibility 0s linear 0s !important; }
+  .boot[data-leaving] { transition: opacity 1.2s ease-in-out, visibility 0s linear 1.2s !important; }
+  .boot-veil { transition: opacity 1.2s ease-in-out !important; }
+}
