@@ -9,6 +9,16 @@ export interface Notice {
     text: string;
 }
 
+/**
+ * Phase 3 opening. `boot`: the boot screen is up (loading, then ENTER). `playing`: the cinematic runs. `reveal`: Arrival is being revealed
+ * and its clock is running. `done`: the approved Arrival page, exactly as before Phase 3.
+ */
+export type IntroPhase = "boot" | "playing" | "reveal" | "done";
+/** Which opening this visit gets: the first-visit cinematic, the shortened return-visit reveal, the reduced-motion cross-fade, or ENTER NOW. */
+export type IntroKind = "full" | "short" | "reduced" | "direct";
+/** `ready`: everything Arrival needs is in. `failed`: an essential file or the scene itself failed, so Arrival is never shown as loaded. */
+export type LoadState = "loading" | "ready" | "failed";
+
 interface ExperienceState {
     from: ChapterId;
     to: ChapterId;
@@ -16,10 +26,32 @@ interface ExperienceState {
     reducedMotion: boolean;
     debug: boolean;
     notice: Notice | null;
+    intro: IntroPhase;
+    introKind: IntroKind | null;
+    loadState: LoadState;
+    /** 0..1, measured (never estimated) by state/loadProgress.ts. */
+    loadProgress: number;
+    loadedBytes: number;
+    totalBytes: number;
+    /** An optional Arrival layer (stars and effects, floating rocks) could not load; the rest of the scene is shown. */
+    optionalFailed: boolean;
+    /** The visitor's sound choice (ENTER or ENTER WITHOUT SOUND). The soundtrack itself arrives in Phase 3C. */
+    soundOn: boolean;
+    /**
+     * Holds Arrival's shared clock (motion.t) at 0 until the opening reveals the scene. True from the very first state, so it is already on
+     * when the Arrival scene mounts. Cleared by releaseClock(), and always by setIntro("reveal") or setIntro("done").
+     */
+    clockHold: boolean;
+    /** Phase 3B: the visitor skipped the cinematic (SKIP INTRO or Escape). The hero then appears with its own hero-in, without the 30% step. */
+    introSkipped: boolean;
     goTo: (id: ChapterId, instant?: boolean) => void;
     settle: () => void;
     announce: (text: string) => void;
     dismissNotice: () => void;
+    setIntro: (phase: IntroPhase) => void;
+    releaseClock: () => void;
+    setSound: (on: boolean) => void;
+    reportSceneFailure: () => void;
 }
 
 let noticeCount = 0;
@@ -41,6 +73,16 @@ export const useExperience = create<ExperienceState>((set) => ({
     reducedMotion: false,
     debug: false,
     notice: null,
+    intro: "boot",
+    introKind: null,
+    loadState: "loading",
+    loadProgress: 0,
+    loadedBytes: 0,
+    totalBytes: 0,
+    optionalFailed: false,
+    soundOn: false,
+    clockHold: true,
+    introSkipped: false,
     goTo: (id, instant = false) =>
         set((s) => {
             if (id === s.to) return s;
@@ -54,6 +96,11 @@ export const useExperience = create<ExperienceState>((set) => ({
     settle: () => set((s) => ({ from: s.to })),
     announce: (text) => set({ notice: { id: ++noticeCount, text } }),
     dismissNotice: () => set({ notice: null }),
+    // Reaching the reveal or the end always lets Arrival's clock run, whichever path got there.
+    setIntro: (phase) => set(phase === "reveal" || phase === "done" ? { intro: phase, clockHold: false } : { intro: phase }),
+    releaseClock: () => set({ clockHold: false }),
+    setSound: (on) => set({ soundOn: on }),
+    reportSceneFailure: () => set({ loadState: "failed" }),
 }));
 
 /** 0..1 visibility of a chapter during a transition. */
