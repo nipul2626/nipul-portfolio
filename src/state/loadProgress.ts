@@ -15,13 +15,20 @@
  * decoding images, compiling shaders) instead of waiting at 99%. Files are 85% of the bar (by their real sizes; a failed file counts as
  * finished, since its loading is over), and the scene commit, the first planet draw and the effects' first frame are 5% each. Every
  * share is added only when its event has happened. In development, each gate logs the moment it opened.
+ *
+ * 3C: on a first visit the opening's two audio files (fetched and decoded by audio/soundtrack.ts) join the file share by their real sizes.
+ * They never hold the boot: once everything else is ready, the bar waits at most `decodeGraceSeconds` for them, then ENTER appears anyway
+ * (and the opening starts silently, joining the music when it is decoded). A failed audio file counts as finished.
  */
 import { DefaultLoadingManager } from "three";
 import { ARRIVAL_FILES, OPENING, type TrackedFile } from "@/config/opening";
+import { SOUNDTRACK } from "@/config/soundtrack";
 import { useExperience } from "./experience";
 
 const byPath = new Map<string, TrackedFile>(ARRIVAL_FILES.map((f) => [f.path, f]));
-const TOTAL_BYTES = ARRIVAL_FILES.reduce((sum, f) => sum + f.bytes, 0);
+let totalBytes = ARRIVAL_FILES.reduce((sum, f) => sum + f.bytes, 0);
+/** 3C: the audio files the boot is told about, and whether each has finished (decoded or failed). */
+const audioFiles = new Map<string, { bytes: number; ended: boolean }>();
 
 const settled = new Set<string>();
 const failed = new Set<string>();
@@ -40,7 +47,7 @@ function logGate(name: string) {
 
 function progressNow() {
     return (
-        SHARE.files * (settledBytes / TOTAL_BYTES) +
+        SHARE.files * (settledBytes / totalBytes) +
         (gates.committed ? SHARE.committed : 0) +
         (gates.planet ? SHARE.planet : 0) +
         (gates.effects ? SHARE.effects : 0)
@@ -111,9 +118,28 @@ function install() {
         previousError?.(url);
         itemFailed(url);
     };
-    useExperience.setState({ totalBytes: TOTAL_BYTES });
+    useExperience.setState({ totalBytes });
 }
 install();
+
+/** 3C: an audio file the boot should count (audio/soundtrack.ts calls this before fetching it). */
+export function expectAudioFile(path: string, bytes: number) {
+    if (audioFiles.has(path)) return;
+    audioFiles.set(path, { bytes, ended: false });
+    totalBytes += bytes;
+    if (useExperience.getState().loadState === "loading") useExperience.setState({ totalBytes });
+}
+
+/** 3C: an audio file finished: decoded (`ok`) or failed. Unknown paths (the bed, loaded after the reveal) are ignored. */
+export function audioFileEnded(path: string, ok: boolean) {
+    const file = audioFiles.get(path);
+    if (!file || file.ended) return;
+    file.ended = true;
+    settledBytes += file.bytes;
+    if (ok) loadedBytes += file.bytes;
+    if (process.env.NODE_ENV !== "production") logGate(`audio ${ok ? "decoded" : "failed"}: ${path}`);
+    publish();
+}
 
 /** Called by the SceneDirector when a chapter scene's Suspense has resolved and its first tree is committed. */
 export function markSceneCommitted(id: string) {
@@ -148,6 +174,7 @@ export function watchReadiness(): () => void {
     let fontsReady = false;
     let planetAt = 0;
     let fx: { on: { value: number } } | null = null;
+    let restReadyAt = 0;
     let fxRequested = false;
     if (document.fonts) {
         void document.fonts.ready.then(() => {
@@ -188,6 +215,14 @@ export function watchReadiness(): () => void {
         if (!gates.effects) {
             gates.effects = true;
             logGate(effectsIn ? "effects ready" : "effects not ready in time: plain picture");
+        }
+
+        // 3C: the opening's audio, if it is still being fetched or decoded, gets a short grace and is then left to finish by itself.
+        const audioPending = [...audioFiles.values()].some((f) => !f.ended);
+        if (audioPending) {
+            restReadyAt ||= performance.now();
+            if ((performance.now() - restReadyAt) / 1000 < SOUNDTRACK.decodeGraceSeconds) return;
+            logGate("audio not decoded in time: ENTER without waiting for it");
         }
 
         logGate("ready (100%)");
