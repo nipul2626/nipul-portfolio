@@ -8,7 +8,8 @@ type MotionClock = { t: number; frozen: boolean; rate: number };
 /**
  * Development only (Experience renders it only outside production). Shows Arrival's shared clock and the Phase 3 hold, so the hold can be
  * checked without the review aids: motion.t must read 0.000 and clockHold true until the reveal, then t advances and clockHold is false.
- * T hides or shows it. On the boot screen, B makes the boot layer see-through so the held scene can be watched.
+ * T hides or shows it. On the boot screen, B makes the boot layer see-through so the held scene can be watched. The last line is the
+ * average frame time over the last second.
  */
 export function ClockReadout() {
     const ref = useRef<HTMLPreElement>(null);
@@ -19,7 +20,20 @@ export function ClockReadout() {
         // The same module instance the Arrival scene uses, loaded on demand so this file adds nothing to the scene's own loading.
         void import("@/three/scenes/arrival/motion").then((m) => (motion = m.motion));
         let frame = 0;
-        const draw = () => {
+        // 3B rework: frame time, averaged over the last second (the opening's safety valve acts above 22 ms).
+        let last = performance.now();
+        let sum = 0;
+        let count = 0;
+        let shown = "-";
+        const draw = (now: number) => {
+            sum += now - last;
+            count++;
+            last = now;
+            if (sum >= 1000) {
+                shown = `${(sum / count).toFixed(1)} ms`;
+                sum = 0;
+                count = 0;
+            }
             const s = useExperience.getState();
             if (ref.current) {
                 const t = motion ? motion.t.toFixed(3) : "(scene not loaded)";
@@ -28,7 +42,8 @@ export function ClockReadout() {
                     `frozen     ${motion ? motion.frozen : "-"}\n` +
                     `clockHold  ${s.clockHold}\n` +
                     `intro      ${s.intro}${s.introKind ? ` (${s.introKind})` : ""}\n` +
-                    `load       ${s.loadState} ${(s.loadProgress * 100).toFixed(0)}%`;
+                    `load       ${s.loadState} ${(s.loadProgress * 100).toFixed(0)}%\n` +
+                    `frame      ${shown}`;
             }
             frame = requestAnimationFrame(draw);
         };
