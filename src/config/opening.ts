@@ -3,7 +3,8 @@
  *
  * 3A built the boot screen, the loading measurement and a plain cross-fade onto Arrival. 3B is the cinematic: one continuous journey in which
  * the boot screen itself dissolves into the matter around a black hole, is pulled in with it, and arrives in Arrival. Times are seconds after
- * ENTER. The 3B rework (approved 2026-12-21) moved the reveal to 14.0 s (R1); 3C's climax moves with it, to bar 8 at 120 BPM (R2).
+ * ENTER. The 3B rework (approved 2026-12-21) moved the reveal to 14.0 s (R1); the final Passage and Emergence refinements (2026-12-21) give
+ * the journey more time and move it to 18.4 s, and 3C's climax with it (R2 was 14.0 s).
  */
 import { ASSETS } from "./arrival";
 
@@ -45,9 +46,9 @@ export const OPENING = {
     effectsWaitSeconds: 1.5,
     /** The plain cross-fade from the boot screen onto Arrival (D3, ENTER NOW, failures), and the reveal after a skip (D2). */
     revealSeconds: 1.2,
-    /** When the reveal starts (Arrival's clock is released), per kind. Full: 14.0 s (R1). Short: the return visit's 2.4 s. */
-    playSeconds: { full: 14.0, short: 2.4, reduced: 0, direct: 0 },
-    /** How long the reveal lasts before the page is done (hero-in), per kind. Full: Reveal 14.0 to 15.0 s, then Loaded. */
+    /** When the reveal starts (Arrival's clock is released), per kind. Full: 18.4 s. Short: the return visit's 2.4 s. */
+    playSeconds: { full: 18.4, short: 2.4, reduced: 0, direct: 0 },
+    /** How long the reveal lasts before the page is done (hero-in), per kind. Full: Reveal 18.4 to 19.4 s, then Loaded. */
     revealFor: { full: 1.0, short: 0.8, reduced: 1.2, direct: 1.2 },
     /** After SKIP INTRO or Escape: the opening's own layers fade over this long, inside the 1.2 s reveal. */
     skipFadeSeconds: 0.6,
@@ -60,8 +61,9 @@ export const OPENING = {
      *  - form: the matter settles into filaments and knots orbiting the hole on a disc seen at `inclination[0]` degrees.
      *  - enter: the viewer is pulled in. The hole grows to fill the frame by `horizon`, the disc tilts toward face-on, its matter falls inward
      *    and turns faster.
-     *  - journey: inside the horizon the same matter becomes the passage toward the sunrise; Arrival appears in the flare as a copy of its
-     *    held frame (scenes/opening/world.ts), approaches, and emerges region by region while the matter settles into its nebula.
+     *  - journey: the same matter becomes the passage, first seen inside the hole as the viewer nears it, then all around; the whole
+     *    Earth appears far ahead at the passage's end (its sunrise at the vanishing point) and is approached; the stars, the sunrise's glow,
+     *    the terrain rising from below and the astronaut emerge (scenes/opening/world.ts), while the matter settles into the nebula.
      *  - arrivalVisible: the handoff to the live Arrival, pixel for pixel, at the reveal.
      */
     stages: {
@@ -82,39 +84,49 @@ export const OPENING = {
             enter: [4.8, 10.0],
             horizon: 10.0,
             journey: {
-                /** The matter comes back inside the horizon as the passage: a helix of the same particles streaming toward a vanishing point. */
-                tunnelIn: [10.0, 10.5],
-                /** The vanishing point moves from the hole's centre to the sunrise. */
-                drift: [10.1, 11.4],
-                /** Speed along the passage (depth units per second) at these times; smooth in between. */
-                speed: [[10.0, 0.2], [10.6, 1.6], [11.4, 1.0], [12.6, 0.15], [14.0, 0.05]],
-                /** The flare at the vanishing point: grows, peaks, and shrinks into the real sunrise. */
-                flare: [10.4, 11.3, 13.6],
+                /** The passage lights up inside the hole's shadow while the viewer is still approaching it (dim and small at first). */
+                interior: [8.0, 9.6],
                 /**
-                 * The way out (portal): a round mouth at the end of the passage opens in the flare (first two times), with the world seen
-                 * through it while the world grows from `scale[2]` to full size (`scale`); then the mouth sweeps outward past the screen's
-                 * edges as the viewer comes out into the world (last two times).
+                 * The matter crosses from the disc into the passage, spiralling inward: the innermost filaments start first (first start,
+                 * last start, and how long each particle takes). Matter that reaches the shadow from `interior` on crosses at once.
                  */
-                portal: [11.0, 11.6, 13.2, 13.7],
-                scale: [11.0, 13.2, 0.22],
-                /** Arrival emerges: highlights first (Earth's limb, its atmosphere and the sunrise), then every tone. */
-                tones: [11.1, 13.0],
-                /** Then each region in its turn: its tones and its share of the effects' light (the nebula last). */
-                terrain: [12.0, 12.9],
+                cross: [8.3, 10.2, 0.8],
+                /** The vanishing point moves from the hole's centre to the sunrise. */
+                drift: [10.2, 11.6],
+                /** Speed along the passage (depth units per second) at these times; smooth in between. */
+                speed: [[8.0, 0.1], [9.6, 0.5], [10.6, 1.5], [12.0, 1.2], [14.0, 0.6], [16.0, 0.2], [18.4, 0.05]],
+                /** The flare at the vanishing point: grows, peaks, and shrinks into the real sunrise. */
+                flare: [10.8, 12.2, 15.6],
+                /** The whole Earth appears far ahead, at the end of the passage, its sunrise at the vanishing point. */
+                planet: [11.8, 13.0],
+                /** The approach: the Earth grows about its sunrise from `approach[2]` of its size to its size in Arrival. */
+                approach: [12.0, 17.6, 0.1],
+                /** The Earth, drawn here at lower resolution for the approach, hands over to Arrival's own picture of it. */
+                backIn: [16.6, 17.6],
+                /** The stars of Arrival's sky. */
+                stars: [14.0, 16.0],
                 /** The sunrise's glow, under the flare as it shrinks into it. */
-                sunGlow: [12.7, 13.5],
-                astronaut: [12.6, 13.3],
-                nebula: [13.0, 14.0],
+                sunGlow: [14.6, 16.0],
+                /** The lunar terrain rises into view from below and settles into place, its tones resolving from the sunlit rims down. */
+                terrain: [15.2, 17.6],
+                /** The astronaut, standing on the terrain, appears in its place. */
+                astronaut: [16.8, 17.8],
+                /** The effects' light on the terrain and the astronaut. */
+                foregroundLight: [16.8, 17.8],
+                /** The real nebula appears where the matter has settled. */
+                nebula: [16.8, 18.0],
                 /** The matter leaves the passage and settles into the nebula (each particle within this window, taking `settleFor`). */
-                settle: [11.4, 12.6],
-                settleFor: 1.0,
+                settle: [13.4, 15.6],
+                settleFor: 1.6,
                 /** The settled matter hands its light to the real nebula as it appears (the same window), so the light is never doubled. */
-                matterOut: [13.0, 14.0],
+                matterOut: [16.8, 18.0],
+                /** The opening's composed world cross-fades into the copy of Arrival's live frame, which it then shows exactly. */
+                final: [17.9, 18.3],
                 /** From here the held Arrival frame is copied every frame (drawn hidden under the opening), so the handoff is exact. */
-                liveFrom: 12.5,
+                liveFrom: 17.0,
             },
             /** The handoff: Arrival is drawn again, the opening's world layer stops, and the clock is released (playSeconds). */
-            arrivalVisible: 14.0,
+            arrivalVisible: 18.4,
         },
         /** The return visit (D1): the same matter and journey, shortened. The boot screen streams straight into the passage. */
         short: {
@@ -129,20 +141,24 @@ export const OPENING = {
             travel: [0.5, 0.9],
             horizon: 0,
             journey: {
-                tunnelIn: [0.0, 0.2],
-                drift: [0.1, 0.8],
-                speed: [[0.0, 0.3], [0.4, 1.8], [1.0, 1.2], [1.8, 0.15], [2.4, 0.05]],
-                flare: [0.4, 0.95, 2.1],
-                portal: [0.8, 1.1, 1.8, 2.2],
-                scale: [0.8, 1.8, 0.35],
-                tones: [0.85, 1.7],
-                terrain: [1.2, 1.8],
-                sunGlow: [1.5, 2.0],
-                astronaut: [1.45, 2.0],
-                nebula: [1.75, 2.35],
-                settle: [1.0, 1.5],
-                settleFor: 0.4,
-                matterOut: [1.75, 2.35],
+                interior: [0.0, 0.25],
+                cross: [-10, -10, 0.01],
+                drift: [0.1, 0.6],
+                speed: [[0.0, 0.4], [0.4, 1.8], [1.0, 1.0], [1.8, 0.15], [2.4, 0.05]],
+                flare: [0.3, 0.75, 1.7],
+                planet: [0.6, 1.0],
+                approach: [0.6, 2.0, 0.25],
+                backIn: [1.7, 2.05],
+                stars: [1.1, 1.7],
+                sunGlow: [1.2, 1.7],
+                terrain: [1.3, 2.05],
+                astronaut: [1.6, 2.05],
+                foregroundLight: [1.8, 2.1],
+                nebula: [1.8, 2.25],
+                settle: [0.8, 1.3],
+                settleFor: 0.45,
+                matterOut: [1.8, 2.25],
+                final: [2.15, 2.35],
                 liveFrom: 1.6,
             },
             arrivalVisible: 2.4,
