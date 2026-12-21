@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useRef } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useFrame, useLoader, useThree } from "@react-three/fiber";
 import * as THREE from "three";
 import { ASSETS, DESIGN, EFFECTS } from "@/config/arrival";
@@ -34,7 +34,22 @@ export function Effects() {
     const stars = useLoader(THREE.FileLoader, ASSETS.stars) as string;
     const failed = useRef(false);
 
-    const rig = useMemo(() => {
+    // The rig is built and disposed by the same effect, so the two always pair up. (It used to be built in a useMemo and disposed by an
+    // effect cleanup: React Strict Mode in development replays effects once on mount, which disposed the memoised rig and left the
+    // nebula and its strands blank in `npm run dev`. Production builds were not affected.) Nothing about what the rig draws has changed.
+    const [rig, setRig] = useState<EffectsRig | null>(null);
+    useEffect(() => {
+        const r = buildRig();
+        setRig(r);
+        return () => {
+            r?.dispose();
+            fxBus.on.value = 0;
+            delete window.__arrivalFx;
+        };
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [gl, colour, depth, stars, quality]);
+
+    function buildRig(): EffectsRig | null {
         const review = reviewParams();
         if (review?.get("fx") === "0") return null;
         // The effects accumulate light in half-float textures; a device that cannot render to them keeps the plain (2C) picture.
@@ -72,16 +87,7 @@ export function Effects() {
             console.error("[arrival] Cosmic effects could not start; showing the plain picture.", e);
             return null;
         }
-        // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [gl, colour, depth, stars, quality]);
-
-    useEffect(() => {
-        return () => {
-            rig?.dispose();
-            fxBus.on.value = 0;
-            delete window.__arrivalFx;
-        };
-    }, [rig]);
+    }
 
     const adapt = useMemo(() => reviewParams()?.get("fxAdapt") !== "0", []);
 
