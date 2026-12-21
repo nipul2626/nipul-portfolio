@@ -1,9 +1,11 @@
 /**
  * Phase 3: the opening's one clock and its stage boundaries.
  *
- * `openingTime()` is the time since the visitor entered, in seconds. In 3A it is real time from the performance clock, minus any time the
- * tab was hidden (the opening pauses while hidden and continues where it was); 3C switches it to the audio clock when sound is on. It
- * does not depend on the frame rate, so a slow device keeps the same timing. The store's `intro`
+ * `openingTime()` is the time since the visitor entered, in seconds. Without sound it is real time from the performance clock, minus any
+ * time the tab was hidden (the opening pauses while hidden and continues where it was). 3C: with sound on it is the audio clock (what
+ * the listener hears, audio/soundtrack.ts), so the picture and the score stay together; if the audio stops, the performance clock carries
+ * on from the same value, so the picture never jumps or waits for longer than a short grace. Either way it is one clock, read once per
+ * frame here. It does not depend on the frame rate, so a slow device keeps the same timing. The store's `intro`
  * phase is set here, and only at stage boundaries, so React re-renders a handful of times in total.
  *
  * Every path ends in setIntro("done"), and setIntro("reveal") / setIntro("done") always release Arrival's clock (state/experience.ts).
@@ -13,6 +15,7 @@
  */
 import { OPENING } from "@/config/opening";
 import { useExperience, type IntroKind } from "@/state/experience";
+import { beginOpening, bindOpening, openingClock, openingEnded, skipCue } from "@/audio/soundtrack";
 
 let time = 0;
 let started = 0;
@@ -56,12 +59,24 @@ function onVisibility() {
     }
 }
 
+/** The performance clock's reading of the opening's time (it is re-anchored to the audio clock while that one leads). */
+function performanceTime(now: number) {
+    return Math.max(0, (now - started - hiddenTotal) / 1000);
+}
+
 function tick(now: number) {
     if (hiddenSince) {
         frame = requestAnimationFrame(tick);
         return;
     }
-    time = Math.max(0, (now - started - hiddenTotal) / 1000);
+    const audio = openingClock(now, time);
+    if (audio) {
+        // 3C: the audio clock leads (or holds, briefly, while the audio starts or resumes). Re-anchor the performance clock to it, so
+        // that if the audio stops the picture goes on from exactly here.
+        if (audio.mode === "audio") time = audio.time;
+        started = now - time * 1000;
+        hiddenTotal = 0;
+    } else time = performanceTime(now);
     const { intro, setIntro } = useExperience.getState();
     if (intro === "playing" && time >= revealAt) setIntro("reveal");
     if (time >= doneAt) {
@@ -71,7 +86,10 @@ function tick(now: number) {
     frame = requestAnimationFrame(tick);
 }
 
-/** Starts the opening of the given kind. The sound choice is recorded for 3C; nothing plays in 3A. */
+/**
+ * Starts the opening of the given kind. With sound, the caller has already unlocked the audio inside the visitor's ENTER press
+ * (audio/soundtrack.ts `unlock`), and the score starts on the audio clock.
+ */
 export function startOpening(as: IntroKind, sound: boolean) {
     if (running || useExperience.getState().intro !== "boot") return;
     running = true;
@@ -81,12 +99,13 @@ export function startOpening(as: IntroKind, sound: boolean) {
     skippedAt = -1;
     revealAt = OPENING.playSeconds[kind];
     doneAt = revealAt + OPENING.revealFor[kind];
-    useExperience.setState({ introKind: kind, soundOn: sound, introSkipped: false });
+    useExperience.setState({ introKind: kind, soundOn: sound && useExperience.getState().audioAvailable, introSkipped: false });
     useExperience.getState().setIntro("playing");
     started = performance.now();
     hiddenTotal = 0;
     hiddenSince = document.hidden ? started : 0;
     document.addEventListener("visibilitychange", onVisibility);
+    beginOpening(kind, sound);
     frame = requestAnimationFrame(tick);
 }
 
@@ -100,6 +119,7 @@ export function skipOpening() {
     revealAt = time;
     doneAt = time + OPENING.revealSeconds;
     useExperience.setState({ introSkipped: true });
+    skipCue();
 }
 
 /** The opening's 3D layer could not be built: show Arrival (held) and let the opening reach its reveal as planned, or skip if it can. */
@@ -139,6 +159,7 @@ export function finishOpening() {
     cancelAnimationFrame(frame);
     document.removeEventListener("visibilitychange", onVisibility);
     const wasRunning = running;
+    if (wasRunning) openingEnded(kind, time, skippedAt >= 0);
     running = false;
     const state = useExperience.getState();
     if (state.intro !== "done") state.setIntro("done");
@@ -159,3 +180,11 @@ export function defaultKind(): IntroKind {
 export function openingKind() {
     return kind;
 }
+
+// 3C: the soundtrack reads the opening (to join the score in step, or to know it is over) through this, at the moment it asks.
+bindOpening(() => ({
+    running,
+    kind,
+    skipped: skippedAt >= 0,
+    time: running && !hiddenSince ? Math.max(time, performanceTime(performance.now())) : time,
+}));
