@@ -1,7 +1,9 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import { soundtrackDebug } from "@/audio/soundtrack";
 import { useExperience } from "@/state/experience";
+import { openingTime } from "@/three/scenes/opening/timeline";
 
 type MotionClock = { t: number; frozen: boolean; rate: number };
 
@@ -9,7 +11,8 @@ type MotionClock = { t: number; frozen: boolean; rate: number };
  * Development only (Experience renders it only outside production). Shows Arrival's shared clock and the Phase 3 hold, so the hold can be
  * checked without the review aids: motion.t must read 0.000 and clockHold true until the reveal, then t advances and clockHold is false.
  * T hides or shows it. On the boot screen, B makes the boot layer see-through so the held scene can be watched. The last line is the
- * average frame time over the last second.
+ * average frame time over the last second. 3C: the audio context's state, the audio clock's opening time and its difference from the
+ * opening's clock (the picture), in milliseconds, while the opening is in step with the score.
  */
 export function ClockReadout() {
     const ref = useRef<HTMLPreElement>(null);
@@ -35,6 +38,8 @@ export function ClockReadout() {
                 count = 0;
             }
             const s = useExperience.getState();
+            const audio = soundtrackDebug();
+            const drift = audio.synced && Number.isFinite(audio.time) ? `${((audio.time - openingTime()) * 1000).toFixed(1)} ms` : "-";
             if (ref.current) {
                 const t = motion ? motion.t.toFixed(3) : "(scene not loaded)";
                 ref.current.textContent =
@@ -43,6 +48,8 @@ export function ClockReadout() {
                     `clockHold  ${s.clockHold}\n` +
                     `intro      ${s.intro}${s.introKind ? ` (${s.introKind})` : ""}\n` +
                     `load       ${s.loadState} ${(s.loadProgress * 100).toFixed(0)}%\n` +
+                    `sound      ${s.audioAvailable ? (s.soundOn ? "on" : "off") : "unavailable"} (${audio.state})\n` +
+                    `audio t    ${Number.isFinite(audio.time) ? audio.time.toFixed(3) : "-"}  drift ${drift}\n` +
                     `frame      ${shown}`;
             }
             frame = requestAnimationFrame(draw);
