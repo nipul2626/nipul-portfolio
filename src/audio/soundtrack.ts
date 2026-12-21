@@ -1,0 +1,678 @@
+/**
+ * Phase 3C: the soundtrack engine. One Web Audio context for the whole visit, owned by no component, so mounting and unmounting the
+ * opening or a chapter never touches it and nothing ever restarts.
+ *
+ *   cue source -> cue gain -> music bus -> safety clipper -> master gain (the sound control) -> output
+ *
+ * Rules (config/soundtrack.ts has the numbers):
+ *  - The context is created or resumed only inside a user action: ENTER, ENTER NOW or the sound control (`unlock`). Nothing plays before.
+ *  - ENTER with sound: the opening cue starts `startLead` after the press, on the audio clock, and the opening's picture counts from that
+ *    same moment (`openingClock`). The bed follows at 24.4 s. With reduced motion: the release cue, then the bed on the first bar after it.
+ *  - SOUND ON during the opening (P4): the score joins in step at the next beat, up to bar 9 (16.4 s); later, the bed at the next bar.
+ *    Never the climax, or its tail, out of context.
+ *  - SOUND OFF: the master fades over 0.3 s. During the opening the cues keep running silently (the picture keeps its clock), so SOUND
+ *    ON brings them back in step. Once the opening is over, a muted context is suspended (no work, no battery) and resumes where it was.
+ *  - Skip: the opening cue fades over 0.8 s from the next beat, the release cue starts on that beat, the bed enters on the first bar after
+ *    the release. Nothing of the skipped cue is left playing.
+ *  - Hidden tab: the context is suspended with the opening's picture, and both resume together.
+ *  - Anything that fails (no Web Audio, a missing or undecodable file, a context the browser will not start) leaves the visit silent and
+ *    working. Audio is never essential: it never holds the boot, ENTER, or the picture for longer than a short grace period.
+ *
+ * The approved files play unaltered at unity gain. The safety clipper is bit-transparent below -1 dBFS (the masters peak at -1.5 dBTP);
+ * it only rounds off a sum of two cues that could pass full scale, and it adds no latency (a compressor would add both delay and gain).
+ */
+import { SOUNDTRACK, type CueId } from "@/config/soundtrack";
+import { useExperience, type IntroKind } from "@/state/experience";
+import { audioFileEnded, expectAudioFile } from "@/state/loadProgress";
+
+const S = SOUNDTRACK;
+const EPS = 1e-4;
+
+// ---------------------------------------------------------------- the opening, as the timeline sees it
+
+/** The opening's state at this moment: `time` is the opening's own clock (timeline.ts), read now. */
+export interface OpeningLive {
+    running: boolean;
+    kind: IntroKind;
+    skipped: boolean;
+    time: number;
+}
+
+let opening: () => OpeningLive = () => ({ running: false, kind: "full", skipped: false, time: 0 });
+
+/** The opening timeline registers how to read it (the timeline imports this module, not the other way round). */
+export function bindOpening(read: () => OpeningLive) {
+    opening = read;
+}
+
+// ---------------------------------------------------------------- the visitor's preference
+
+/** The visitor's last sound choice, or null if they never made one (or the browser keeps no storage). */
+export function readSoundPreference(): boolean | null {
+    try {
+        const value = window.localStorage.getItem(S.preferenceKey);
+        return value === "on" ? true : value === "off" ? false : null;
+    } catch {
+        return null;
+    }
+}
+
+export function saveSoundPreference(on: boolean) {
+    try {
+        window.localStorage.setItem(S.preferenceKey, on ? "on" : "off");
+    } catch {
+        // Private modes can refuse storage: the choice then lasts for this visit only.
+    }
+}
+
+// ---------------------------------------------------------------- files
+
+type AudioCtor = typeof AudioContext;
+type OfflineCtor = typeof OfflineAudioContext;
+
+function audioCtor(): AudioCtor | undefined {
+    if (typeof window === "undefined") return undefined;
+    return window.AudioContext ?? (window as unknown as { webkitAudioContext?: AudioCtor }).webkitAudioContext;
+}
+
+function offlineCtor(): OfflineCtor | undefined {
+    if (typeof window === "undefined") return undefined;
+    return window.OfflineAudioContext ?? (window as unknown as { webkitOfflineAudioContext?: OfflineCtor }).webkitOfflineAudioContext;
+}
+
+const buffers: Partial<Record<CueId, AudioBuffer>> = {};
+const loads: Partial<Record<CueId, Promise<AudioBuffer | null>>> = {};
+let decoder: OfflineAudioContext | null = null;
+
+/**
+ * Decodes with an OfflineAudioContext, which needs no user action and never triggers an autoplay warning. The decoded buffers then play in
+ * the real context (an AudioBuffer is not tied to the context that decoded it). 48 kHz is the files' own rate, so nothing is resampled here.
+ */
+function decode(data: ArrayBuffer): Promise<AudioBuffer> {
+    const Offline = offlineCtor();
+    if (!Offline) return Promise.reject(new Error("OfflineAudioContext is not supported"));
+    decoder ??= new Offline(2, 1, 48_000);
+    const target = decoder;
+    return new Promise((resolve, reject) => {
+        // Callbacks for older Safari (no promise); where a promise is returned, its rejection is already reported through `reject`.
+        const result = target.decodeAudioData(data, resolve, reject) as Promise<AudioBuffer> | undefined;
+        result?.catch(() => undefined);
+    });
+}
+
+/** Fetches and decodes one cue, once. Resolves to null (and makes sound unavailable for the visit) if anything fails. */
+function load(cue: CueId): Promise<AudioBuffer | null> {
+    const existing = loads[cue];
+    if (existing) return existing;
+    const file = S.files[cue];
+    const task = (async () => {
+        let ok = false;
+        try {
+            if (!audioCtor()) throw new Error("Web Audio is not supported");
+            const response = await fetch(file.path);
+            if (!response.ok) throw new Error(`HTTP ${response.status}`);
+            const buffer = await decode(await response.arrayBuffer());
+            buffers[cue] = buffer;
+            ok = true;
+            return buffer;
+        } catch (error) {
+            console.warn(`[soundtrack] ${file.path} could not be loaded or decoded. The site continues without sound.`, error);
+            markUnavailable();
+            return null;
+        } finally {
+            audioFileEnded(file.path, ok);
+        }
+    })();
+    loads[cue] = task;
+    return task;
+}
+
+/**
+ * Called once by the boot screen. A first visit fetches and decodes the opening and release cues during the boot; their bytes join the
+ * loading progress (state/loadProgress.ts), which never waits for them for more than `decodeGraceSeconds`. A return visit needs neither:
+ * it starts silently and its sound control starts the bed. The bed is fetched after the reveal (see the store subscription below).
+ */
+export function preloadSoundtrack(firstVisit: boolean) {
+    if (typeof window === "undefined") return;
+    if (!audioCtor() || !offlineCtor()) {
+        markUnavailable();
+        return;
+    }
+    if (!firstVisit) return;
+    for (const cue of ["opening", "release"] as const) {
+        expectAudioFile(S.files[cue].path, S.files[cue].bytes);
+        void load(cue);
+    }
+}
+
+// ---------------------------------------------------------------- the context and its graph
+
+let ctx: AudioContext | null = null;
+let bus: GainNode | null = null;
+let master: GainNode | null = null;
+/** The master gain's current ramp, kept here so a new fade always starts from the value actually playing (in every browser). */
+let masterRamp = { v0: 0, t0: 0, v1: 0, t1: 0 };
+/** Why the context is suspended, when it is this engine that suspended it. */
+let suspendedBy: "hidden" | "muted" | null = null;
+/** performance.now() until which the opening's picture waits for the audio to start or resume (then it goes on without it). */
+let holdUntil = 0;
+let giveUpTimer = 0;
+let muteTimer = 0;
+const afterStart: Array<() => void> = [];
+
+/** A curve that is the identity up to -1 dBFS and rounds off smoothly above it (a safety net only; see the header). */
+function safetyCurve() {
+    const n = 8193;
+    const knee = 10 ** (-1 / 20);
+    const curve = new Float32Array(n);
+    for (let i = 0; i < n; i++) {
+        const x = (2 * i) / (n - 1) - 1;
+        const a = Math.abs(x);
+        curve[i] = a <= knee ? x : Math.sign(x) * (knee + (1 - knee) * Math.tanh((a - knee) / (1 - knee)));
+    }
+    return curve;
+}
+
+/**
+ * Creates the context, or resumes it. Call it synchronously inside a click or key handler: browsers only let audio start from a user
+ * action. Returns false if this browser cannot play the soundtrack.
+ */
+export function unlock(): boolean {
+    if (typeof window === "undefined" || !useExperience.getState().audioAvailable) return false;
+    const Ctor = audioCtor();
+    if (!Ctor) {
+        markUnavailable();
+        return false;
+    }
+    try {
+        if (!ctx) {
+            const context = new Ctor();
+            const shaper = context.createWaveShaper();
+            shaper.curve = safetyCurve();
+            shaper.oversample = "none";
+            bus = context.createGain();
+            master = context.createGain();
+            master.gain.value = 0;
+            masterRamp = { v0: 0, t0: 0, v1: 0, t1: 0 };
+            bus.connect(shaper);
+            shaper.connect(master);
+            master.connect(context.destination);
+            context.addEventListener("statechange", onStateChange);
+            document.addEventListener("visibilitychange", onVisibility);
+            ctx = context;
+        }
+        if (ctx.state !== "running") {
+            suspendedBy = null;
+            void ctx.resume().catch(() => undefined);
+        }
+        return true;
+    } catch (error) {
+        console.warn("[soundtrack] The audio context could not be created. The site continues without sound.", error);
+        markUnavailable();
+        return false;
+    }
+}
+
+/** Runs `then` once the context is running; if the browser has not started it within `graceSeconds`, sound is switched off instead. */
+function whenRunning(then: () => void, graceSeconds: number) {
+    if (!ctx) return;
+    if (ctx.state === "running") {
+        then();
+        return;
+    }
+    afterStart.push(then);
+    window.clearTimeout(giveUpTimer);
+    giveUpTimer = window.setTimeout(() => {
+        if (ctx?.state !== "running") soundBlocked();
+    }, graceSeconds * 1000);
+}
+
+function onStateChange() {
+    if (!ctx) return;
+    if (ctx.state === "running") {
+        window.clearTimeout(giveUpTimer);
+        afterStart.splice(0).forEach((run) => run());
+        return;
+    }
+    if (ctx.state === "closed" || suspendedBy || document.hidden) return;
+    // The browser or the system stopped the audio (another app took the output, a call, an autoplay rule). The picture goes on by itself
+    // (openingClock), and the music is resynchronised if the context comes back by itself; if it does not, sound turns off.
+    void ctx.resume().catch(() => undefined);
+    window.clearTimeout(giveUpTimer);
+    giveUpTimer = window.setTimeout(() => {
+        if (ctx && ctx.state !== "running" && !suspendedBy && !document.hidden) soundBlocked();
+    }, S.resumeGraceSeconds * 1000);
+}
+
+function onVisibility() {
+    if (!ctx) return;
+    if (document.hidden) {
+        if (ctx.state === "running") {
+            suspendedBy = "hidden";
+            void ctx.suspend().catch(() => undefined);
+        }
+        return;
+    }
+    if (suspendedBy !== "hidden") return;
+    // Muted and nothing to keep in step: stay suspended until SOUND ON.
+    if (!wanted() && !opening().running) {
+        suspendedBy = "muted";
+        return;
+    }
+    suspendedBy = null;
+    holdUntil = performance.now() + S.resumeGraceSeconds * 1000;
+    void ctx.resume().catch(() => undefined);
+    window.clearTimeout(giveUpTimer);
+    giveUpTimer = window.setTimeout(() => {
+        if (ctx && ctx.state !== "running") soundBlocked();
+    }, S.resumeGraceSeconds * 1000);
+}
+
+/** The browser would not start or resume audio: show SOUND OFF (the next press of the control tries again, inside that press). */
+function soundBlocked() {
+    afterStart.length = 0;
+    if (useExperience.getState().soundOn) useExperience.getState().setSound(false);
+    if (ctx && master) {
+        master.gain.cancelScheduledValues(0);
+        master.gain.value = 0;
+        masterRamp = { v0: 0, t0: 0, v1: 0, t1: 0 };
+    }
+}
+
+/**
+ * No more sound this visit (a file is missing or cannot be decoded): the control shows that sound is unavailable, and nothing new starts.
+ * A cue already playing (the opening's tail, when the bed is the file that failed) is not cut off; the context is suspended once it ends.
+ */
+function markUnavailable() {
+    const state = useExperience.getState();
+    if (state.audioAvailable || state.soundOn) useExperience.setState({ audioAvailable: false, soundOn: false });
+    afterStart.length = 0;
+    bedPlan = null;
+    suspendIfSilent();
+}
+
+function suspendIfSilent() {
+    if (!ctx || useExperience.getState().audioAvailable || voices.opening || voices.release || voices.bed) return;
+    if (ctx.state === "running") void ctx.suspend().catch(() => undefined);
+}
+
+function wanted() {
+    const state = useExperience.getState();
+    return state.soundOn && state.audioAvailable;
+}
+
+// ---------------------------------------------------------------- the clock and the grid
+
+/** The context time of the opening's time 0: the origin of the musical grid (NaN until something is placed on it). */
+let origin = Number.NaN;
+/** The opening's cues are in step with its picture, so the audio clock can drive the picture. */
+let synced = false;
+let clockAt = 0;
+
+const g = S.grid;
+/** The first beat (bar) at or after opening time `t`. */
+const nextBeat = (t: number) => g.offset + Math.ceil((t - g.offset - EPS) / g.beat) * g.beat;
+const nextBar = (t: number) => g.offset + Math.ceil((t - g.offset - EPS) / g.bar) * g.bar;
+
+/**
+ * The context time that the listener hears now. getOutputTimestamp() includes the output latency (so Bluetooth headphones do not put the
+ * picture ahead of the sound) and is carried forward on the performance clock between audio callbacks. Where it is missing or not yet
+ * valid: currentTime minus the reported latency. Never ahead of what has been rendered.
+ */
+function heardNow(nowMs: number) {
+    const c = ctx!;
+    const stamp = typeof c.getOutputTimestamp === "function" ? c.getOutputTimestamp() : undefined;
+    const latency = c.outputLatency || c.baseLatency || 0;
+    const heard =
+        stamp && stamp.contextTime && stamp.performanceTime
+            ? stamp.contextTime + (nowMs - stamp.performanceTime) / 1000
+            : c.currentTime - latency;
+    return Math.min(heard, c.currentTime);
+}
+
+/** The earliest opening time that can still be scheduled. */
+function schedulable() {
+    return ctx!.currentTime + S.scheduleLead - origin;
+}
+
+export type ClockReading = { mode: "audio"; time: number } | { mode: "hold" } | null;
+const HOLD: ClockReading = { mode: "hold" };
+
+/**
+ * The opening's clock while sound is on (timeline.ts reads it every frame, with its own current time). Returns the audio clock's
+ * opening time, `hold` while the audio is starting or resuming (at most a short grace), or null when the picture should run on the
+ * performance clock (sound off, or the audio is not in step). The reading is smoothed toward the audio clock and never runs backwards.
+ */
+export function openingClock(nowMs: number, current: number): ClockReading {
+    if (!ctx || !synced || !Number.isFinite(origin)) {
+        maybeResync();
+        return null;
+    }
+    if (ctx.state !== "running") {
+        if (nowMs < holdUntil) return HOLD;
+        // The audio stopped (or never started) for longer than the grace: the picture goes on by itself, and the cues are put back in
+        // step when the audio returns (maybeResync).
+        synced = false;
+        return null;
+    }
+    const heard = heardNow(nowMs) - origin;
+    let time = heard;
+    if (clockAt && nowMs > clockAt) {
+        const predicted = current + (nowMs - clockAt) / 1000;
+        const error = heard - predicted;
+        time = Math.abs(error) > 0.05 ? heard : predicted + error * 0.2;
+    }
+    clockAt = nowMs;
+    return { mode: "audio", time: Math.max(0, current, time) };
+}
+
+/** After an interruption, once the audio runs again: put the music back in step with the picture (at the next beat or bar). */
+function maybeResync() {
+    if (!ctx || ctx.state !== "running" || synced || !wanted() || !opening().running) return;
+    if (!Number.isFinite(origin) && !voices.opening && !voices.release && !voices.bed) return;
+    stopAll(0.05);
+    origin = Number.NaN;
+    applySoundOn(performance.now());
+}
+
+// ---------------------------------------------------------------- voices
+
+interface Voice {
+    cue: CueId;
+    src: AudioBufferSourceNode;
+    gain: GainNode;
+    at: number;
+}
+
+const voices: Record<CueId, Voice | null> = { opening: null, release: null, bed: null };
+/** The context time at which the bed's loop position 0 is (or would be) playing, so a later start keeps its phase. */
+let bedPhase = Number.NaN;
+/** A bed waiting for its file. */
+let bedPlan: { at: number } | null = null;
+
+function play(cue: CueId, at: number, offset: number, fadeIn: number): Voice | null {
+    const buffer = buffers[cue];
+    if (!ctx || !bus || !buffer) return null;
+    stopVoice(cue);
+    const when = Math.max(at, ctx.currentTime);
+    const src = ctx.createBufferSource();
+    src.buffer = buffer;
+    let from = offset + (when - at);
+    if (cue === "bed") {
+        src.loop = true;
+        src.loopStart = 0;
+        src.loopEnd = buffer.duration;
+        from = ((from % buffer.duration) + buffer.duration) % buffer.duration;
+    } else if (from >= buffer.duration) return null;
+    const gain = ctx.createGain();
+    const level = S.files[cue].gain;
+    if (fadeIn > 0 && from > EPS) {
+        gain.gain.setValueAtTime(0, when);
+        gain.gain.linearRampToValueAtTime(level, when + fadeIn);
+    } else gain.gain.value = level;
+    src.connect(gain);
+    gain.connect(bus);
+    src.start(when, Math.max(0, from));
+    const voice: Voice = { cue, src, gain, at: when };
+    src.onended = () => {
+        src.disconnect();
+        gain.disconnect();
+        if (voices[cue] === voice) voices[cue] = null;
+        suspendIfSilent();
+    };
+    voices[cue] = voice;
+    return voice;
+}
+
+/** Stops a cue at `at` (now by default), with a fade if it is already playing. Its nodes are released when it ends. */
+function stopVoice(cue: CueId, at = 0, fade = 0) {
+    const voice = voices[cue];
+    if (!voice || !ctx) return;
+    voices[cue] = null;
+    const when = Math.max(at, ctx.currentTime);
+    try {
+        if (fade > 0 && voice.at < when + fade) {
+            const param = voice.gain.gain;
+            if (typeof param.cancelAndHoldAtTime === "function") param.cancelAndHoldAtTime(when);
+            else {
+                param.cancelScheduledValues(when);
+                param.setValueAtTime(S.files[cue].gain, when);
+            }
+            param.linearRampToValueAtTime(0, when + fade);
+            voice.src.stop(when + fade + 0.02);
+        } else voice.src.stop(when);
+    } catch {
+        // Already stopped.
+    }
+}
+
+function stopAll(fade = 0) {
+    stopVoice("opening", 0, fade);
+    stopVoice("release", 0, fade);
+    stopVoice("bed", 0, fade);
+    bedPlan = null;
+}
+
+function masterValue(t: number) {
+    const { v0, t0, v1, t1 } = masterRamp;
+    if (t <= t0) return v0;
+    if (t >= t1) return v1;
+    return v0 + ((v1 - v0) * (t - t0)) / (t1 - t0);
+}
+
+/** Fades the master to `target` over `seconds`, starting at context time `at` (it holds its present value until then). */
+function rampMaster(target: number, at: number, seconds: number) {
+    if (!ctx || !master) return;
+    const now = ctx.currentTime;
+    const start = Math.max(at, now);
+    const present = masterValue(now);
+    const param = master.gain;
+    param.cancelScheduledValues(now);
+    param.setValueAtTime(present, now);
+    if (seconds > 0) {
+        if (start > now) param.setValueAtTime(present, start);
+        param.linearRampToValueAtTime(target, start + seconds);
+    } else param.setValueAtTime(target, start);
+    masterRamp = { v0: present, t0: start, v1: target, t1: start + Math.max(seconds, 1e-6) };
+}
+
+/**
+ * The bed from context time `at`. If it has a phase (it played before, or the opening planned it for 24.4 s and it arrives late), it
+ * keeps that phase; otherwise it starts from its beginning. Waits for its file if needed.
+ */
+function startBed(at: number) {
+    if (!ctx) return;
+    if (!buffers.bed) {
+        bedPlan = { at };
+        void load("bed").then(() => placePlannedBed());
+        return;
+    }
+    bedPlan = null;
+    // A bed that starts before its planned entry (P4, after bar 9) starts from its beginning.
+    if (!Number.isFinite(bedPhase) || at < bedPhase - EPS) bedPhase = at;
+    const offset = at - bedPhase;
+    play("bed", at, offset, offset > EPS ? S.joinFade : 0);
+}
+
+/** The bed's file has arrived: start it where it was planned, or, if that moment has passed, on the next bar in its phase. */
+function placePlannedBed() {
+    if (!ctx || !bedPlan || !buffers.bed || !Number.isFinite(origin)) return;
+    let { at } = bedPlan;
+    if (at < ctx.currentTime + S.scheduleLead) at = origin + nextBar(schedulable());
+    startBed(at);
+}
+
+// ---------------------------------------------------------------- what plays when
+
+/**
+ * ENTER or a start of the opening. With sound: the opening cue (or, with reduced motion, the release cue) is placed on the grid at
+ * `startLead` after the press, and the bed after it. Without sound, nothing is created and the picture keeps the performance clock.
+ */
+export function beginOpening(kind: IntroKind, sound: boolean) {
+    synced = false;
+    origin = Number.NaN;
+    clockAt = 0;
+    bedPhase = Number.NaN;
+    if (!sound || !ctx || !wanted()) return;
+    origin = ctx.currentTime + S.startLead;
+    synced = true;
+    holdUntil = performance.now() + (S.startLead + S.startGraceSeconds) * 1000;
+    rampMaster(1, origin, 0);
+    if (kind === "full") {
+        if (buffers.opening) {
+            play("opening", origin, 0, 0);
+            bedPhase = origin + S.bedAt;
+            startBed(bedPhase);
+        } else {
+            // Still decoding (the boot did not wait for it): join in step as soon as it is ready, by the P4 rule.
+            void load("opening").then(() => {
+                if (wanted() && opening().running && !voices.opening) applySoundOn(performance.now());
+            });
+        }
+    } else if (kind === "reduced") {
+        // P3: the release cue over the 1.2 s cross-fade, then the bed on the first bar after it.
+        if (buffers.release) play("release", origin, 0, 0);
+        startBed(origin + nextBar(S.releaseLength));
+    } else startBed(origin + nextBar(0));
+    whenRunning(() => undefined, S.startLead + S.startGraceSeconds);
+}
+
+/** SKIP INTRO or Escape: release on the next beat, no tail of the opening cue, the bed on the first bar after the release. */
+export function skipCue() {
+    if (!ctx || !Number.isFinite(origin)) return;
+    if (!synced) {
+        stopAll(0.05);
+        if (wanted()) applySoundOn(performance.now());
+        return;
+    }
+    const beat = nextBeat(schedulable());
+    const at = origin + beat;
+    const hadScore = voices.opening !== null || wanted();
+    stopVoice("opening", at, S.skipFade);
+    stopVoice("bed");
+    bedPlan = null;
+    bedPhase = Number.NaN;
+    if (!hadScore) return;
+    play("release", at, 0, 0);
+    startBed(origin + nextBar(beat + S.releaseLength));
+}
+
+/** The opening is over (timeline.finishOpening). If it ended before its climax without a skip (a lost graphics context), it releases. */
+export function openingEnded(kind: IntroKind, time: number, skipped: boolean) {
+    if (!ctx) return;
+    if (kind === "full" && !skipped && time < S.climax - EPS && voices.opening) skipCue();
+    synced = false;
+    if (!wanted()) suspendWhenQuiet();
+}
+
+/** ENTER NOW: the page now. If sound is on, the bed starts as Arrival fades in (the boot screen calls `arrivalShown`). */
+export function beginDirect(sound: boolean) {
+    if (sound && ctx) void load("bed");
+}
+
+export function arrivalShown() {
+    if (!ctx || !wanted() || voices.bed || bedPlan) return;
+    whenRunning(() => applySoundOn(performance.now()), S.startGraceSeconds);
+}
+
+/** SOUND ON: what should be heard now, by the rules in the header. */
+function applySoundOn(nowMs: number) {
+    if (!ctx || !wanted()) return;
+    const live = opening();
+    // During the opening, cues that are out of step (the audio stopped while the picture went on) are replaced, never kept.
+    if (live.running && !synced && Number.isFinite(origin)) {
+        stopAll(0.05);
+        origin = Number.NaN;
+    }
+    if (!Number.isFinite(origin)) {
+        // A new grid: during the opening it is the opening's own clock; after it, a bar starts right away.
+        origin = live.running ? heardNow(nowMs) - live.time : ctx.currentTime + S.scheduleLead - g.offset;
+        synced = live.running;
+        clockAt = 0;
+        bedPhase = Number.NaN;
+    }
+    const beat = nextBeat(schedulable());
+    const score = live.running && live.kind === "full" && !live.skipped && beat <= S.joinScoreUntil + EPS && Boolean(buffers.opening);
+    if (score) {
+        if (!voices.opening) play("opening", origin + beat, beat, S.joinFade);
+        if (!voices.bed && !bedPlan) {
+            bedPhase = origin + S.bedAt;
+            startBed(bedPhase);
+        }
+        rampMaster(1, origin + beat, S.toggleFade);
+        return;
+    }
+    // P4: past bar 9 (or not the first-visit cinematic) the opening cue is not heard; a skip release under way is.
+    stopVoice("opening");
+    if (voices.release) {
+        rampMaster(1, origin + beat, S.toggleFade);
+        return;
+    }
+    const at = origin + nextBar(schedulable());
+    const bed = voices.bed;
+    if (bed && bed.at > at + EPS) stopVoice("bed");
+    if (!voices.bed && !(bedPlan && bedPlan.at <= at + EPS)) startBed(at);
+    rampMaster(1, at, S.toggleFade);
+}
+
+/** Muted, with no opening to keep in step: suspend the context once the fade is over. It resumes, where it was, on SOUND ON. */
+function suspendWhenQuiet() {
+    window.clearTimeout(muteTimer);
+    muteTimer = window.setTimeout(
+        () => {
+            if (!ctx || wanted() || opening().running || ctx.state !== "running") return;
+            suspendedBy = "muted";
+            void ctx.suspend().catch(() => undefined);
+        },
+        (S.toggleFade + 0.1) * 1000,
+    );
+}
+
+/**
+ * The sound control (SOUND ON / SOUND OFF). Call it from the control's click or key handler, so that the browser lets audio start.
+ * Remembers the choice, and works the same in the opening and in every chapter.
+ */
+export function setSoundEnabled(on: boolean) {
+    const state = useExperience.getState();
+    if (!state.audioAvailable) return;
+    saveSoundPreference(on);
+    if (!on) {
+        state.setSound(false);
+        afterStart.length = 0;
+        if (ctx) {
+            rampMaster(0, ctx.currentTime, S.toggleFade);
+            if (!opening().running) suspendWhenQuiet();
+        }
+        return;
+    }
+    if (!unlock()) return;
+    state.setSound(true);
+    window.clearTimeout(muteTimer);
+    if (suspendedBy === "muted") suspendedBy = null;
+    whenRunning(() => applySoundOn(performance.now()), S.resumeGraceSeconds);
+}
+
+// ---------------------------------------------------------------- chapters
+
+/** The music of a chapter. Every chapter keeps the Arrival bed (config/soundtrack.ts), so changing chapters never restarts it. */
+export function sceneCue(chapter: keyof typeof S.scenes): CueId {
+    return S.scenes[chapter];
+}
+
+// The bed is fetched after the reveal (when the visitor is on Arrival), whether or not sound is on, so SOUND ON is immediate later.
+if (typeof window !== "undefined") {
+    useExperience.subscribe((state, previous) => {
+        if (state.intro === previous.intro || !(state.intro === "reveal" || state.intro === "done")) return;
+        if (state.audioAvailable && audioCtor()) void load(sceneCue(state.to));
+    });
+}
+
+/** Development readout (dev/ClockReadout.tsx): the context's state and the audio clock's opening time. */
+export function soundtrackDebug() {
+    if (!ctx) return { state: "none", time: Number.NaN, synced };
+    return {
+        state: ctx.state,
+        time: Number.isFinite(origin) ? heardNow(performance.now()) - origin : Number.NaN,
+        synced,
+    };
+}
