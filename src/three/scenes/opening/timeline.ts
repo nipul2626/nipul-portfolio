@@ -115,10 +115,17 @@ export function openingView() {
 
 /**
  * Whether the chapter scenes (Arrival) are drawn this frame. They are drawn under the opaque boot screen (so they are compiled and ready),
- * hidden while the cinematic fills the screen, and drawn again under the passage layer before it opens. A skip shows them at once.
+ * hidden while the cinematic fills the screen (except on the frames the opening copies them, under its own opaque layers), and drawn
+ * again from the handoff at the reveal. A skip shows them at once.
  */
+let drawnForCopy = false;
+/** The opening's world layer needs Arrival drawn this frame (hidden under the opening) to copy its frame (world.ts). */
+export function drawChaptersForCopy(on: boolean) {
+    drawnForCopy = on;
+}
+
 export function chaptersVisible() {
-    if (!running || skippedAt >= 0 || broken) return true;
+    if (!running || skippedAt >= 0 || broken || drawnForCopy) return true;
     if (kind === "full") return time >= OPENING.stages.full.arrivalVisible;
     if (kind === "short") return time >= OPENING.stages.short.arrivalVisible;
     return true;
