@@ -43,12 +43,11 @@ export interface FieldState {
     inc: number;
     /** Shadow radius (field px). */
     shadow: number;
-    /** Inside the horizon: distance travelled along the passage, its turn (rad), its vanishing point (design px), the world's size. */
+    /** The passage: distance travelled along it, its turn (rad), its vanishing point (design px). */
     travel: number;
     turn: number;
     vpx: number;
     vpy: number;
-    scale: number;
 }
 
 /** The nebula colour cycle (config palette.nebula) as GLSL: nebula(h) blends smoothly between neighbouring colours, h in turns. */
@@ -115,7 +114,7 @@ const POSE_GLSL = /* glsl */ `
 ${COMMON_GLSL}
 ${NEBULA_GLSL}
 uniform vec4 uNow;    // t, tau, zoom, infall
-uniform vec4 uNowB;   // inclination, shadow (field px), the approaching world's size
+uniform vec4 uNowB;   // inclination, shadow (field px), unused
 uniform vec4 uNowJ;   // the passage: distance travelled, turn (rad), vanishing point (design px)
 uniform vec4 uPrev;   // the same, a moment earlier (for the sparks' motion)
 uniform vec4 uPrevB;
@@ -125,7 +124,10 @@ uniform float uSparkShare; // share of a spark particle's light drawn sharp
 uniform float uFade;       // 0..1 everything (skip)
 uniform float uHomeSize;   // a particle's size on the boot screen (design px)
 uniform float uHandoff;    // how long the boot screen's elements take to hand their light to their particles (s)
-uniform vec4 uJourney;     // the horizon (s; 0 = the return visit, which has no orbit), the passage fading in (s, s), orbital time there
+uniform vec4 uJourney;     // the horizon (s; 0 = the return visit, which has no orbit), unused, unused, orbital time there
+uniform vec2 uInterior;    // the passage lighting up inside the hole (s, s)
+uniform vec3 uCross;       // the matter crossing into the passage: first and last start (s), how long each takes (s)
+uniform float uTunnelFull; // the passage's size when it fills the view (design px: the hole's farthest corner)
 uniform vec4 uSettle;      // the settling window (s, s), each particle's settling time (s)
 uniform vec2 uMatterOut;   // the matter fading out (s, s)
 uniform vec2 uSun;         // the sunrise (design px): the world grows about it
@@ -177,7 +179,7 @@ float hash1(float n) { return fract(sin(n) * 43758.5453123); }
 Pose pose(vec4 st, vec4 stB, vec4 stJ) {
     Pose o;
     float t = st.x, tau = st.y, zoom = st.z, g = st.w;
-    float inc = stB.x, shadow = stB.y, scale = stB.z;
+    float inc = stB.x, shadow = stB.y;
     float feed = floor(aHome.w / 8.0);
     float part = aHome.w - feed * 8.0;
     float R0 = aPath.w;
@@ -193,15 +195,24 @@ Pose pose(vec4 st, vec4 stB, vec4 stJ) {
     float r0 = aPath.x, r1 = aPath.y;
     float s = clamp((t - r0) / max(r1 - r0, 1e-3), 0.0, 1.0);
     float w = s * s * (3.0 - 2.0 * s);
-    bool orbit = t < uJourney.x;
-    vec2 flowOff;
-    float flowDepth = -100.0;
-    float flowNear = 1.0;
-    float flowLight;
-    float flowSize;
+    // Crossing the horizon (Step 3 refinement): as the viewer nears the horizon, the interior lights up with the passage ("gi"), and the
+    // matter crosses into it, the innermost first ("xt"), plus anything that reaches the shadow from then on ("xs"). A crossing particle
+    // spirals inward from its place on the disc to its place in the passage, so the filaments stretch and bend into the interior. On a
+    // return visit everything is in the passage from the start.
+    float gi = smoothstep(uInterior.x, uInterior.y, t);
+    float order = clamp(R0 / uField.w, 0.0, 1.0);
+    float c0 = mix(uCross.x, uCross.y, clamp(0.75 * order + 0.25 * fract(aJourney.z * 3.71), 0.0, 1.0));
+    float xt = smoothstep(c0, c0 + uCross.z, t);
+
     float Rp = 1e4;
     float thp = th;
-    if (orbit) {
+    vec2 orbitOff = vec2(0.0);
+    float orbitDepth = -100.0;
+    float orbitNear = 1.0;
+    float orbitLight = 0.0;
+    float orbitSize = 0.0;
+    float xs = 0.0;
+    if (xt < 1.0) {
         // The path into orbit: radius and angle on the disc go from home's to the orbit's (the angle only forward, so it spirals in).
         Rp = mix(aStart.x, R, w);
         thp = mix(aStart.y, th, w);
@@ -215,24 +226,58 @@ Pose pose(vec4 st, vec4 stB, vec4 stJ) {
         // Height over the disc: the particle's own, plus its filament's warp, so the clouds lie in layers at different depths.
         float h = (aShape.x + aLook.z * sin(thp - aStart.w)) * Rp * w;
         vec3 pr = project(xy, h, inc, zoom, depth, near);
-        flowOff = pr.xy;
-        flowDepth = depth;
-        flowNear = near;
+        orbitOff = pr.xy;
+        orbitDepth = depth;
+        orbitNear = near;
         // Brighter where it moves toward us.
         float dop = 1.0 - 0.5 * cos(th) * sin(inc) * clamp(sqrt(${M.reference.toFixed(1)} / max(R, 1.0)), 0.4, 1.4);
-        flowLight = aLook.y * uBright * clamp(dop * dop, 0.25, 2.4) * pow(pr.z, 1.1);
-        flowSize = aShape.y * pr.z * uField.x;
-    } else {
-        // Inside the horizon: the passage. Each filament of the disc becomes one stream, keeping its colours: its matter runs along a helix
-        // at the filament's own angle and distance from the axis toward the vanishing point; its depth runs out and starts again far away.
+        orbitLight = aLook.y * uBright * clamp(dop * dop, 0.25, 2.4) * pow(pr.z, 1.1);
+        orbitSize = aShape.y * pr.z * uField.x;
+        if (shadow > 0.0) {
+            float into = 1.0 - smoothstep(0.92, 1.25, Rp / shadow);
+            // Into the hole: before the interior shows, gone at its shadow; from then on, into the passage.
+            orbitLight *= 1.0 - into;
+            xs = into * gi;
+        }
+    }
+    float x = max(xt, xs);
+
+    vec2 tunnelOff = vec2(0.0);
+    float tunnelLight = 0.0;
+    float tunnelSize = 0.0;
+    if (x > 0.0) {
+        // The passage. Each filament of the disc becomes one stream, keeping its colours: its matter runs along a helix at the filament's
+        // own angle and distance from the axis toward the vanishing point; its depth runs out and starts again far away. Before the
+        // horizon the whole passage is seen inside the shadow, as small as the shadow is; it fills the view as the shadow does.
+        float shadowPx = shadow * uField.x * zoom;
+        float inside = uJourney.x > 0.0 ? clamp(0.92 * shadowPx / uTunnelFull, 0.0, 1.0) : 1.0;
         float fil = aStart.w;
         float rho = mix(50.0, 400.0, hash1(fil * 3.17 + 0.5)) * (0.7 + 0.6 * aJourney.z);
         float z = 0.06 + fract(aJourney.w - stJ.x / 3.0) * 3.0;
         float phi = fil + 0.45 * (fract(aJourney.z * 7.31) - 0.5) + stJ.y + 1.6 * z;
-        flowOff = stJ.zw - uHole + vec2(cos(phi), sin(phi)) * rho * uField.x / z;
-        flowLight = aLook.y * uBright * smoothstep(3.06, 2.3, z) * smoothstep(0.08, 0.25, z) / max(z, 0.35) * smoothstep(uJourney.y, uJourney.z, t);
-        flowSize = aShape.y * uField.x * min(1.0 / z, 6.0) * 0.6;
+        tunnelOff = stJ.zw - uHole + vec2(cos(phi), sin(phi)) * rho * uField.x * inside / z;
+        tunnelLight = aLook.y * uBright * smoothstep(3.06, 2.3, z) * smoothstep(0.08, 0.25, z) / max(z, 0.35) * gi * (0.3 + 0.7 * inside);
+        // Inside the shadow only, until the horizon.
+        if (uJourney.x > 0.0 && t < uJourney.x) tunnelLight *= 1.0 - smoothstep(0.85, 1.0, length(tunnelOff) / max(shadowPx, 1.0));
+        tunnelSize = aShape.y * uField.x * min(1.0 / z, 6.0) * 0.6 * mix(0.6, 1.0, inside);
     }
+
+    // From the disc to the passage along an inward spiral about the hole (radius and angle, the angle the short way round).
+    float e = x * x * (3.0 - 2.0 * x);
+    vec2 flowOff = orbitOff;
+    if (e >= 1.0) flowOff = tunnelOff;
+    else if (e > 0.0) {
+        float ra = length(orbitOff), rb = length(tunnelOff);
+        float aa = atan(orbitOff.y, orbitOff.x), ab = atan(tunnelOff.y, tunnelOff.x);
+        float d = mod(ab - aa + 3.14159265, 6.2831853) - 3.14159265;
+        float an = aa + d * e;
+        flowOff = vec2(cos(an), sin(an)) * mix(ra, rb, e);
+    }
+    float flowDepth = mix(orbitDepth, -100.0, e);
+    float flowNear = mix(orbitNear, 1.0, e);
+    float flowLight = mix(orbitLight, tunnelLight, e);
+    float flowSize = mix(orbitSize, tunnelSize, e);
+
     // At home exactly on its pixel; then exactly on its path.
     o.off = mix(aHome.xy - uHole, flowOff, w);
     o.depth = flowDepth * w;
@@ -246,12 +291,11 @@ Pose pose(vec4 st, vec4 stB, vec4 stJ) {
     o.col = mix(homeColour(part), nebula(hue), smoothstep(0.0, 0.35, s));
     o.size = mix(uHomeSize, flowSize, w);
     o.s = s;
-    o.tunnel = orbit ? 0.0 : w;
-    // Into the hole: gone at its shadow.
-    if (orbit && shadow > 0.0) o.light *= smoothstep(0.92, 1.25, Rp / shadow);
+    o.tunnel = e * w;
 
-    // Emergence: the matter leaves the passage and settles into the real nebula, each particle on a point of the nebula's rectangle in the
-    // approaching world, taking that point's light and colour (from the copied frame); where the nebula is dark, it fades.
+    // Emergence: the matter spreads out of the passage and settles into the real nebula, each particle on a point of the nebula's
+    // rectangle, taking that point's light and colour (from the copied frame); where the nebula is dark, it fades. The nebula is far
+    // beyond the approaching planet, so it stays where it is on screen.
     float sa = mix(uSettle.x, uSettle.y, fract(aJourney.w * 9.73));
     float sg = smoothstep(sa, sa + uSettle.z, t);
     if (sg > 0.0) {
@@ -262,11 +306,11 @@ Pose pose(vec4 st, vec4 stB, vec4 stJ) {
         float own = (1.0 - max(sunRegion(T), astronautRegion(T))) * smoothstep(0.0, 90.0, min(inR.x, inR.y));
         vec3 nl = nebulaLight(T) * own;
         float ln = max(nl.r, max(nl.g, nl.b));
-        o.off = mix(o.off, uSun + (T - uSun) * scale - uHole, sg);
+        o.off = mix(o.off, T - uHole, sg);
         o.depth = mix(o.depth, -100.0, sg);
         o.light = mix(o.light, ln * uSettleArea, sg);
         o.col = mix(o.col, nl / max(ln, 1e-4), sg);
-        o.size = mix(o.size, 2.5 * scale, sg);
+        o.size = mix(o.size, 2.5, sg);
         o.s = 1.0;
         o.tunnel *= 1.0 - sg;
     }
@@ -582,6 +626,9 @@ export function createMatter(count: number, sparkCount: number): Matter {
         uHandoff: { value: S.handoff },
         uJourney: { value: new THREE.Vector4(S.horizon, 1e4, 1e4 + 1, 0) },
         uSettle: { value: new THREE.Vector4(1e4, 1e4 + 1, 1, 0) },
+        uInterior: { value: new THREE.Vector2(1e4, 1e4 + 1) },
+        uCross: { value: new THREE.Vector3(1e4, 1e4 + 1, 1) },
+        uTunnelFull: { value: 1000 },
         uMatterOut: { value: new THREE.Vector2(1e4, 1e4 + 1) },
         uSun: { value: new THREE.Vector2(OPENING.sunrise.x, OPENING.sunrise.y) },
         uNebulaRect: { value: new THREE.Vector4(...EFFECTS.rects.nebula) },
@@ -789,10 +836,10 @@ export function createMatter(count: number, sparkCount: number): Matter {
         shared,
         setState(now, prev) {
             (shared.uNow.value as THREE.Vector4).set(now.t, now.tau, now.zoom, now.infall);
-            (shared.uNowB.value as THREE.Vector4).set(now.inc, now.shadow, now.scale, 0);
+            (shared.uNowB.value as THREE.Vector4).set(now.inc, now.shadow, 0, 0);
             (shared.uNowJ.value as THREE.Vector4).set(now.travel, now.turn, now.vpx, now.vpy);
             (shared.uPrev.value as THREE.Vector4).set(prev.t, prev.tau, prev.zoom, prev.infall);
-            (shared.uPrevB.value as THREE.Vector4).set(prev.inc, prev.shadow, prev.scale, 0);
+            (shared.uPrevB.value as THREE.Vector4).set(prev.inc, prev.shadow, 0, 0);
             (shared.uPrevJ.value as THREE.Vector4).set(prev.travel, prev.turn, prev.vpx, prev.vpy);
         },
         halveSparks() {
