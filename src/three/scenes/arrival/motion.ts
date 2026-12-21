@@ -22,6 +22,9 @@ export const motion = {
     holdPlanet: false,
 };
 
+/** True while `motion.frozen` was set by the Phase 3 opening's clock hold (and not by a review aid). */
+let heldByOpening = false;
+
 const TAU = Math.PI * 2;
 
 export type Wave = readonly (readonly [number, number])[];
@@ -47,6 +50,7 @@ export function MotionClock() {
         motion.t = 0;
         motion.rate = useExperience.getState().reducedMotion ? 0 : 1;
         motion.frozen = false;
+        heldByOpening = false; // nothing is frozen now, so no hold freeze is pending; the next frame re-applies the hold if it is still on
         motion.speed = 1;
         motion.bands = 0;
         motion.holdPlanet = false;
@@ -84,6 +88,16 @@ export function MotionClock() {
             // Eased in real time (not in the clamped clock step), so a slow frame rate does not stretch the stop.
             motion.rate += (target - motion.rate) * (1 - Math.exp(-Math.min(delta, 1) / MOTION.settle));
             if (Math.abs(target - motion.rate) < 1e-3) motion.rate = target;
+        }
+        // Phase 3: while the opening holds the clock (store `clockHold`), stay at the approved first picture. Only a freeze this hold made
+        // itself is ever lifted, so a review freeze (?motionTime) is never undone.
+        const hold = useExperience.getState().clockHold;
+        if (hold && !motion.frozen) {
+            motion.frozen = true;
+            heldByOpening = true;
+        } else if (!hold && heldByOpening) {
+            motion.frozen = false;
+            heldByOpening = false;
         }
         if (!motion.frozen) motion.t += step * motion.rate * motion.speed;
     }, -100);
