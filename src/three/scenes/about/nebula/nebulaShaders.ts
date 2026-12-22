@@ -3,6 +3,7 @@
  * but these are About's own copies: Arrival's effects rig is not used or changed. All passes work in design pixels; `uRect` is the
  * design-pixel rectangle a pass covers (x, y, width, height), y running down.
  */
+import { FIELD_GLSL } from "../transition/fields";
 import { DISSOLVE_GLSL, SURFACE_EDGE_GLSL } from "../collapse/dissolve";
 import { FLOW_TARGETS, KNOTS } from "./nebulaGuides";
 
@@ -399,6 +400,9 @@ uniform int uWakeN;
 uniform vec4 uWakeBox;
 // Refinement 2: the planet (x, y, radius, design px): the nebula in front of its disc fades away, so the disc and its limb stay clear.
 uniform vec3 uDisc;
+// 4C: while About forms out of Arrival's matter: the transition clock (99 once formed), each place's forming time (s) and its flare.
+uniform vec3 uReveal;
+${FIELD_GLSL}
 ${READABILITY}
 ${DISSOLVE_GLSL}
 ${SURFACE_EDGE_GLSL}
@@ -436,6 +440,12 @@ void main(){
   vec2 ds=dissolveEdge(birthAt(vec3(p,uLayerDepth), uWin, outsideIn(p)));
   float lum=max(light.r,max(light.g,light.b));
   light=light*ds.x+EMBER*ds.y*ds.x*min(lum*3.,1.)*0.8;
+  // 4C: the nebula forms place by place, grain by grain, where its matter arrives, a little hot as it gathers.
+  if(uReveal.x<90.){
+    float k=clamp((uReveal.x-(aboutForm(p)-uReveal.y))/uReveal.y,0.,1.);
+    float grain=step(fHash(floor(p*0.7)),k*1.4);
+    light*=smoothstep(0.,1.,k)*mix(grain,1.,k*k)*(1.+uReveal.z*sin(3.14159265*k)*vec3(1.,0.7,0.45));
+  }
   // the planet's disc stays clear: the nebula in front of it fades to a trace inside the limb
   if(uDisc.z>0.){ float dd=length(p-uDisc.xy)-uDisc.z; light*=mix(0.06,1.,smoothstep(-6.,uDisc.z*0.07,dd)); }
   light*=uExposure;
