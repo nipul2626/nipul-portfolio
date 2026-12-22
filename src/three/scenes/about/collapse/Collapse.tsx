@@ -25,7 +25,6 @@ import { portraitCollapse } from "../portrait/PortraitField";
 import { story } from "../transition/Storyboard";
 import { absorbedSince, birthAt, collapseUniforms, dissolveNoise, outsideIn, particleUniforms } from "./dissolve";
 import { cloudEmitter, planetEmitter, ridgeEmitter, rockEmitter, type Emitter } from "./emitters";
-import { useAboutQuality } from "../quality";
 
 const clamp01 = (x: number) => Math.min(1, Math.max(0, x));
 const smooth = (x: number) => {
@@ -80,7 +79,7 @@ export const collapseState = {
 export default function Collapse() {
     const gl = useThree((s) => s.gl);
     const size = useThree((s) => s.size);
-    const quality = useAboutQuality();
+    const quality = useExperience((s) => s.quality);
     const holeFrame = useRef<THREE.Group>(null);
     const [built, setBuilt] = useState<{ emitters: Emitter[]; inPlace: InPlace[]; slots: number } | null>(null);
     const draw = useMemo(() => createSingularityDraw(COLLAPSE.survivors[quality], PXU), [quality]);
