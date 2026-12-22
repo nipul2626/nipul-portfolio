@@ -1,5 +1,5 @@
 import { create } from "zustand";
-import { chapterById, isChapterReady, type ChapterId } from "@/config/chapters";
+import { chapterById, isChapterReady, transitionSeconds, type ChapterId } from "@/config/chapters";
 
 export type Quality = "high" | "medium" | "low";
 
@@ -46,6 +46,8 @@ interface ExperienceState {
     clockHold: boolean;
     /** Phase 3B: the visitor skipped the cinematic (SKIP INTRO or Escape). The hero then appears with its own hero-in, without the 30% step. */
     introSkipped: boolean;
+    /** Phase 4: a chapter asked for while a transition was running. It starts as soon as that transition has settled. */
+    queued: ChapterId | null;
     goTo: (id: ChapterId, instant?: boolean) => void;
     settle: () => void;
     announce: (text: string) => void;
@@ -59,7 +61,12 @@ interface ExperienceState {
 let noticeCount = 0;
 
 // Per-frame values live outside React state so they never trigger re-renders.
-export const transition = { progress: 1 };
+/**
+ * The running chapter transition. Written only by the SceneDirector. Phase 4: `elapsed` is the transition clock (seconds, advanced by
+ * each rendered frame's delta capped at 1/30 s, so a hidden tab pauses it and it resumes from the same frame), `duration` its length,
+ * and `progress` the eased 0..1 the director's camera and background use.
+ */
+export const transition = { progress: 1, elapsed: 0, duration: 0 };
 /**
  * `rawX`/`rawY` (-1..1, y up) are the cursor itself, `active` is true while a mouse or pen is over the page (touch never sets it).
  * `x`/`y` are the camera parallax input that the Phase 1 director reads. They are kept at 0 on purpose: the Arrival environment must not
@@ -86,17 +93,30 @@ export const useExperience = create<ExperienceState>((set) => ({
     audioAvailable: true,
     clockHold: true,
     introSkipped: false,
+    queued: null,
     goTo: (id, instant = false) =>
         set((s) => {
-            if (id === s.to) return s;
+            const running = s.from !== s.to;
             if (!isChapterReady(id)) {
                 return { notice: { id: ++noticeCount, text: `${chapterById[id].label} is not open yet. You are staying on ${chapterById[s.to].label}.` } };
             }
-            const snap = instant || s.reducedMotion;
-            transition.progress = snap ? 1 : 0;
-            return { from: snap ? id : s.to, to: id };
+            // Phase 4: a transition always plays to its end. A request made meanwhile waits for it (the last one wins).
+            if (running) return { queued: id === s.to ? null : id };
+            if (id === s.to) return s;
+            // Phase 4: reduced motion gets a short cross-fade instead of a cut (the director picks its length).
+            transition.progress = instant ? 1 : 0;
+            transition.elapsed = 0;
+            transition.duration = instant ? 0 : transitionSeconds(s.to, id, s.reducedMotion);
+            return { from: instant ? id : s.to, to: id, queued: null };
         }),
-    settle: () => set((s) => ({ from: s.to })),
+    settle: () => {
+        set((s) => ({ from: s.to }));
+        const { queued, goTo } = useExperience.getState();
+        if (queued) {
+            useExperience.setState({ queued: null });
+            goTo(queued);
+        }
+    },
     announce: (text) => set({ notice: { id: ++noticeCount, text } }),
     dismissNotice: () => set({ notice: null }),
     // Reaching the reveal or the end always lets Arrival's clock run, whichever path got there.
