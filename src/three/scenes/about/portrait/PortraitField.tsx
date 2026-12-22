@@ -9,7 +9,7 @@ import { framing } from "@/three/scenes/arrival/interaction";
 import { reviewParams } from "@/three/scenes/arrival/review";
 import { viaAboutManager } from "../assets";
 import { aboutMotion } from "../clock";
-import { buildPortraitPoints, readPixels, type Pixels } from "./portraitPoints";
+import { preparedPortrait, type Pixels } from "./portraitPoints";
 import { PortraitRepel } from "./repel";
 import { aboutCursor } from "../cursor";
 import { story } from "../transition/Storyboard";
@@ -39,6 +39,17 @@ export const portraitState = { formed: 1, formT: 99, fade: 1, points: 0, sparkle
 export const portraitCollapse = { material: null as THREE.ShaderMaterial | null, geometry: null as THREE.BufferGeometry | null };
 
 /**
+ * 4C perf: the portrait's material options (shaders and states; base and sparkle differ only in blending, so they share a program). Shared
+ * with the program warm-up (prepare/programs.ts), so the programs compiled ahead of the transition are exactly the ones drawn here.
+ */
+export const PORTRAIT_MATERIALS: Record<"base" | "sparkle" | "body" | "matter", THREE.ShaderMaterialParameters> = {
+    base: { vertexShader: PORTRAIT_VERTEX, fragmentShader: PORTRAIT_FRAGMENT, transparent: true, depthWrite: false, blending: THREE.NormalBlending },
+    sparkle: { vertexShader: PORTRAIT_VERTEX, fragmentShader: PORTRAIT_FRAGMENT, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending },
+    body: { vertexShader: BODY_VERTEX, fragmentShader: BODY_FRAGMENT, transparent: true, depthWrite: false },
+    matter: { vertexShader: MATTER_VERTEX, fragmentShader: MATTER_FRAGMENT, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending },
+};
+
+/**
  * The About portrait (blueprint section 3): about 165,000 points (base and sparkle) from the supplied photo, lifted into relief, lit warm
  * from the left with a magenta-violet rim on the right, breathing and dissolving at its edge, over a soft dark body. Nothing about the
  * face is generated or reshaped; the points sample the cleaned photo exactly.
@@ -62,11 +73,13 @@ export function PortraitField() {
         return { colour, data };
     }, [colour, data]);
 
-    const dataPx = useMemo(() => readPixels(textures.data.image as HTMLImageElement), [textures]);
-    const geometry = useMemo(() => {
-        const colourPx = readPixels(textures.colour.image as HTMLImageElement);
-        return buildPortraitPoints(dataPx, colourPx, PORTRAIT.points[quality], PORTRAIT.sparkle[quality]);
-    }, [textures, dataPx, quality]);
+    // 4C perf: built ahead of the transition (prepare/AboutPrepare.tsx) and kept for the session; the same points as before.
+    const preparedPoints = useMemo(
+        () => preparedPortrait(textures.colour, textures.data, PORTRAIT.points[quality], PORTRAIT.sparkle[quality]),
+        [textures, quality],
+    );
+    const geometry = preparedPoints.points;
+    const dataPx = preparedPoints.dataPx;
     // 4B-R1: every point's spring, on the GPU (base points first, then the sparkle layer's).
     const repel = useMemo(() => new PortraitRepel([geometry.base, geometry.sparkle], textures.data), [geometry, textures]);
     useEffect(() => {
@@ -109,8 +122,7 @@ export function PortraitField() {
     const materials = useMemo(() => {
         const make = (sparkle: boolean) =>
             new THREE.ShaderMaterial({
-                vertexShader: PORTRAIT_VERTEX,
-                fragmentShader: PORTRAIT_FRAGMENT,
+                ...(sparkle ? PORTRAIT_MATERIALS.sparkle : PORTRAIT_MATERIALS.base),
                 uniforms: {
                     ...uniforms,
                     ...particleUniforms,
@@ -118,13 +130,9 @@ export function PortraitField() {
                     uSurv: { value: new THREE.Vector3() },
                     uRepelBase: { value: 0 },
                 },
-                transparent: true,
-                depthWrite: false,
-                blending: sparkle ? THREE.AdditiveBlending : THREE.NormalBlending,
             });
         const body = new THREE.ShaderMaterial({
-            vertexShader: BODY_VERTEX,
-            fragmentShader: BODY_FRAGMENT,
+            ...PORTRAIT_MATERIALS.body,
             uniforms: {
                 uData: uniforms.uData,
                 uAlpha: { value: PORTRAIT.bodyAlpha },
@@ -139,13 +147,10 @@ export function PortraitField() {
                 uWin: uniforms.uWin,
                 ...collapseUniforms,
             },
-            transparent: true,
-            depthWrite: false,
         });
         // The travelling matter: the travellers in flight (additive, as light), from Arrival's copies (4C: the whole portrait).
         const matter = new THREE.ShaderMaterial({
-            vertexShader: MATTER_VERTEX,
-            fragmentShader: MATTER_FRAGMENT,
+            ...PORTRAIT_MATERIALS.matter,
             uniforms: {
                 ...uniforms,
                 uOrbit: { value: new THREE.Vector4(FORMATION.orbit[0], FORMATION.orbit[1], FORMATION.turns[0], FORMATION.turns[1]) },
@@ -156,9 +161,6 @@ export function PortraitField() {
                 uCapFrame: { value: new THREE.Vector4(688, 384, 1376, 768) },
                 uHasCap: { value: 0 },
             },
-            transparent: true,
-            depthWrite: false,
-            blending: THREE.AdditiveBlending,
         });
         return { base: make(false), sparkle: make(true), body, matter };
     }, [uniforms]);
@@ -174,14 +176,8 @@ export function PortraitField() {
         return g;
     }, []);
 
-    // The travellers are the first points of the base buffer: the matter pass draws them from the same attributes.
-    const travellers = useMemo(() => {
-        const g = new THREE.BufferGeometry();
-        g.setAttribute("position", geometry.base.getAttribute("position"));
-        g.setAttribute("aForm", geometry.base.getAttribute("aForm"));
-        g.setDrawRange(0, geometry.travellers);
-        return g;
-    }, [geometry]);
+    // The travellers are the first points of the base buffer: the matter pass draws them from the same attributes (prepared with them).
+    const travellers = preparedPoints.travellers;
 
     useEffect(() => {
         portraitState.points = geometry.base.getAttribute("position").count;
@@ -191,11 +187,7 @@ export function PortraitField() {
         portraitCollapse.geometry = geometry.base;
         materials.base.uniforms.uRepelBase.value = 0;
         materials.sparkle.uniforms.uRepelBase.value = geometry.base.getAttribute("position").count;
-        return () => {
-            geometry.base.dispose();
-            geometry.sparkle.dispose();
-            travellers.dispose();
-        };
+        // 4C perf: the points belong to the session cache (prepare/cache.ts), which frees them; not disposed here.
     }, [geometry, travellers, materials]);
     useEffect(() => () => Object.values(materials).forEach((m) => m.dispose()), [materials]);
     useEffect(() => () => bodyPlane.dispose(), [bodyPlane]);
