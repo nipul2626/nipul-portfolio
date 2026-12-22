@@ -15,6 +15,7 @@ import { portraitState } from "../portrait/PortraitField";
 import { reviewParams } from "@/three/scenes/arrival/review";
 import { aboutTransition } from "./clock";
 import { createArrivalCopies, type ArrivalCopies, type CopyKind } from "./copies";
+import { aboutView, frameAbout } from "../framing";
 
 const clamp01 = (x: number) => Math.min(1, Math.max(0, x));
 const smooth = (x: number) => {
@@ -76,7 +77,13 @@ function applyStory(tau: number, copies: ArrivalCopies, has: boolean, out: boole
     groundState.opacity = g;
 
     const p = win(tau, STORY.planet.glide);
-    const from = ABOUT_PLANET.arrival;
+    // It starts where the copy shows Arrival's globe on the screen: the copies are fixed to the screen, and on phones About's window is
+    // not the one they were taken in (on desktop this is Arrival's globe exactly).
+    const cap = copies.uniforms.uCap.value as THREE.Vector4;
+    const now = copies.behindUniforms.uFrame.value as THREE.Vector4;
+    const k = now.w / cap.w;
+    const a = ABOUT_PLANET.arrival;
+    const from = { x: now.x + (a.x - cap.x) * k, y: now.y + (a.y - cap.y) * k, r: a.r * k };
     const to = ABOUT_PLANET.about;
     planetState.x = lerp(from.x, to.x, p);
     planetState.y = lerp(from.y, to.y, p);
@@ -134,12 +141,22 @@ export function Storyboard() {
         };
     }, [copies, run]);
 
-    useFrame((_, delta) => {
+    useFrame((state, delta) => {
         const about = chapterGroups.about;
         const arrival = chapterGroups.arrival;
         const { direction, elapsed, duration, reduced } = aboutTransition();
         frame.set(framing.cx, framing.cy, framing.wd, framing.hd);
         const remade = copies.resize(gl, frame);
+        // The window this frame is drawn in (4B-6): Arrival's while Arrival is drawn (held, copied or handed back to), About's while
+        // About's world plays. Only phones see a difference; on desktop both windows are Arrival's.
+        const view = (k: number | null, copying?: CopyKind | null) => {
+            if (aboutView.k === k) return;
+            aboutView.k = k;
+            frameAbout(state.camera as THREE.PerspectiveCamera, state.size.width, state.size.height);
+            frame.set(framing.cx, framing.cy, framing.wd, framing.hd);
+            copies.resize(gl, frame);
+            if (copying && copying !== "about") copies.recordView(frame);
+        };
         const key = direction ? `${direction}:${duration}` : "";
         if (key !== run.key) {
             run.key = key;
@@ -175,6 +192,7 @@ export function Storyboard() {
         };
 
         if (!direction) {
+            view(null);
             story.phase = "rest";
             story.tau = 99;
             applyRest();
@@ -214,6 +232,7 @@ export function Storyboard() {
         if (forward) {
             if (elapsed === 0) {
                 // Waiting for About's layers: Arrival as it is.
+                view(0);
                 story.phase = "hold";
                 showAbout(false);
                 showArrival(true);
@@ -221,6 +240,7 @@ export function Storyboard() {
             }
             const capturing = capture();
             if (capturing) {
+                view(0, capturing);
                 if (capturing === "full") syncPlanetToArrival();
                 applyStory(0, copies, false, false);
                 story.phase = "capture";
@@ -228,6 +248,7 @@ export function Storyboard() {
                 showArrival(true);
                 return;
             }
+            view(reduced ? null : 1);
             showAbout(true);
             showArrival(false);
             planetState.driven = true;
@@ -254,6 +275,7 @@ export function Storyboard() {
         if (capturing) {
             story.phase = "capture";
             const drawArrival = capturing !== "about";
+            view(drawArrival ? 0 : 1, capturing);
             showAbout(!drawArrival);
             showArrival(drawArrival);
             return;
@@ -261,6 +283,7 @@ export function Storyboard() {
         const rewind = reduced ? duration : Math.min(STORY.rewind, duration);
         if (elapsed >= rewind && run.captured && !reduced) {
             // The copies are at rest over Arrival's own frame: hand over to the live picture.
+            view(0);
             story.phase = "live";
             showAbout(false);
             showArrival(true);
@@ -270,6 +293,7 @@ export function Storyboard() {
             return;
         }
         copies.overlayUniforms.uAlpha.value = 1;
+        view(reduced ? null : 1);
         showAbout(true);
         showArrival(false);
         story.phase = "play";
