@@ -101,6 +101,17 @@ function makeDust(count: number, seed: number) {
     return g;
 }
 
+/** 4C perf: the sky's point material options (stars and dust: one program), shared with the program warm-up (prepare/programs.ts). */
+export const SKY_MATERIAL: THREE.ShaderMaterialParameters = {
+    vertexShader: POINT_VERTEX,
+    fragmentShader: POINT_FRAGMENT,
+    transparent: true,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+    depthTest: true,
+    toneMapped: false,
+};
+
 export const skyState = { opacity: 1 };
 /** 4B-5: the sky's point layers, for the collapse (survivor slots and live counts). */
 export const skyLayers: { material: THREE.ShaderMaterial; count: number; window: readonly number[]; depth: number; geometry: THREE.BufferGeometry }[] = [];
@@ -114,8 +125,7 @@ export function Sky() {
         const area = ENVIRONMENT.area;
         const mat = (depth: number) =>
             new THREE.ShaderMaterial({
-                vertexShader: POINT_VERTEX,
-                fragmentShader: POINT_FRAGMENT,
+                ...SKY_MATERIAL,
                 uniforms: {
                     uTime: { value: 0 },
                     uPx: { value: 1 },
@@ -127,11 +137,6 @@ export function Sky() {
                     uSurv: { value: new THREE.Vector3(0, 0, 0) },
                     ...particleUniforms,
                 },
-                transparent: true,
-                blending: THREE.AdditiveBlending,
-                depthWrite: false,
-                depthTest: true,
-                toneMapped: false,
             });
         const out = [{ geometry: makeStars(), material: mat(ENVIRONMENT.depth.stars), order: -40, dust: false }];
         const per = Math.round(ENVIRONMENT.dust[quality] / 3);
