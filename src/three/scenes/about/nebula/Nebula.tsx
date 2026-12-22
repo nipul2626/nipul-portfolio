@@ -11,6 +11,7 @@ import { aboutMotion } from "../clock";
 import { aboutCursor } from "../cursor";
 import { collapseUniforms, windowOf } from "../collapse/dissolve";
 import { portraitState } from "../portrait/PortraitField";
+import { planetState } from "../env/AboutPlanet";
 import { NebulaRig } from "./nebulaRig";
 import { COMPOSE_FRAGMENT, QUAD_VERTEX, WAKE } from "./nebulaShaders";
 import { useAboutQuality } from "../quality";
@@ -22,9 +23,12 @@ const STACKED = "(max-width: 899px), (orientation: portrait)";
 
 /**
  * Advances the cursor's wake: the newest place follows the cursor with its eased presence (stronger and wider when it moves); every
- * `spacing` px of movement a new place is kept, and older places fade over `life` s. No allocation.
+ * `spacing` px of movement a new place is kept, and older places fade over `life` s. Then (refinement 2) the live places are packed,
+ * newest first, into `live` (their count in `n`) with the box they can reach, so the shader loops over those only and skips every pixel
+ * outside the box. Once the cursor has gone and the places have faded, n is 0 and the wake costs nothing. No allocation.
  */
-function stepWake(w: { places: THREE.Vector4[]; lastX: number; lastY: number; any: boolean }, delta: number) {
+type Wake = { places: THREE.Vector4[]; live: THREE.Vector4[]; n: number; box: THREE.Vector4; lastX: number; lastY: number };
+function stepWake(w: Wake, delta: number) {
     const W = NEBULA_WAKE;
     const c = aboutCursor;
     const dt = Math.min(Math.max(delta, 0), 0.1);
@@ -49,7 +53,17 @@ function stepWake(w: { places: THREE.Vector4[]; lastX: number; lastY: number; an
         w.lastX = c.x;
         w.lastY = c.y;
     }
-    w.any = places.some((p) => p.z > 0);
+    // pack the live places and the box they reach (2.5 radii, plus the push)
+    let n = 0;
+    w.box.set(1e9, 1e9, -1e9, -1e9);
+    for (let i = 0; i < places.length; i++) {
+        const p = places[i];
+        if (p.z <= 0) continue;
+        w.live[n++].copy(p);
+        const r = p.w * 2.5 + W.push + W.swirl;
+        w.box.set(Math.min(w.box.x, p.x - r), Math.min(w.box.y, p.y - r), Math.max(w.box.z, p.x + r), Math.max(w.box.w, p.y + r));
+    }
+    w.n = n;
 }
 
 /** Exported for tests and the transition (4B-4): where the content rectangle is, in design px (z = 0: none). */
@@ -58,8 +72,8 @@ export const nebulaState = { panel: new THREE.Vector4(), opacity: 1 };
 export const nebulaView = { rig: null as NebulaRig | null };
 
 /**
- * About's nebula (blueprint section 4): one loop of clouds, filaments and embers along the 14 guides, in two layers (far, behind the
- * planet; near, over the portrait's dissolve band), lit by its own bloom and by the portrait's glow.
+ * About's nebula (blueprint section 4; refinement 2): clouds, bundled strands, knots and embers along the guides, in two layers (far,
+ * behind the planet; near, over the portrait's dissolve band), lit by its own bloom and by the portrait's glow.
  */
 export function Nebula() {
     const gl = useThree((s) => s.gl);
@@ -80,7 +94,17 @@ export function Nebula() {
     }, [rig]);
 
     // 4B-R2: the cursor's wake, shared by both layers: recent places (x, y, strength, radius), the newest first. Allocated once.
-    const wake = useMemo(() => ({ places: Array.from({ length: WAKE }, () => new THREE.Vector4()), lastX: 0, lastY: 0, any: false }), []);
+    const wake = useMemo<Wake>(
+        () => ({
+            places: Array.from({ length: WAKE }, () => new THREE.Vector4()),
+            live: Array.from({ length: WAKE }, () => new THREE.Vector4()),
+            n: 0,
+            box: new THREE.Vector4(),
+            lastX: 0,
+            lastY: 0,
+        }),
+        [],
+    );
     const { far, near, quadGeometry } = useMemo(() => {
         const make = (isNear: boolean) =>
             new THREE.ShaderMaterial({
@@ -101,8 +125,11 @@ export function Nebula() {
                     uWin: { value: windowOf(isNear ? "nearClouds" : "farClouds") },
                     ...collapseUniforms,
                     uExposure: { value: ENVIRONMENT.exposure },
-                    uWake: { value: wake.places },
+                    uWake: { value: wake.live },
                     uWakeK: { value: new THREE.Vector4() },
+                    uWakeN: { value: 0 },
+                    uWakeBox: { value: wake.box },
+                    uDisc: { value: new THREE.Vector3() },
                     uPanel: { value: nebulaState.panel },
                     uPanelKeep: { value: ENVIRONMENT.readability.near },
                     uPanelFall: { value: ENVIRONMENT.readability.falloff },
@@ -150,11 +177,13 @@ export function Nebula() {
         // Screen-sized targets: the visible window plus a margin, at a fraction of the screen's device pixels.
         const devPerDesign = (size.height * dpr) / framing.hd;
         const texPx = devPerDesign * scale;
+        const lightPx = devPerDesign * ENVIRONMENT.lightScale[quality];
         const rw = framing.wd + MARGIN * 2;
         const rh = framing.hd + MARGIN * 2;
         rig.texPx = texPx;
+        rig.lightPx = lightPx;
         rig.rect.set(framing.cx - rw / 2, framing.cy - rh / 2, rw, rh);
-        rig.resize(Math.ceil(rw * texPx), Math.ceil(rh * texPx), 0.25);
+        rig.resize(Math.ceil(rw * texPx), Math.ceil(rh * texPx), Math.ceil(rw * lightPx), Math.ceil(rh * lightPx), 0.25);
 
         // Content rectangle (desktop layout only), read twice a second.
         const L = live.current;
@@ -178,9 +207,14 @@ export function Nebula() {
         // motion, for touch, during transitions and the collapse.
         stepWake(wake, delta);
         const W = NEBULA_WAKE;
-        const on = wake.any ? 1 : 0;
-        (near.uniforms.uWakeK.value as THREE.Vector4).set(W.swirl, W.push, W.brighten, on);
-        (far.uniforms.uWakeK.value as THREE.Vector4).set(W.swirl * W.farScale, W.push * W.farScale, W.brighten * W.farScale, on);
+        near.uniforms.uWakeN.value = wake.n;
+        far.uniforms.uWakeN.value = wake.n;
+        (near.uniforms.uWakeK.value as THREE.Vector4).set(W.swirl, W.push, W.brighten, 0);
+        (far.uniforms.uWakeK.value as THREE.Vector4).set(W.swirl * W.farScale, W.push * W.farScale, W.brighten * W.farScale, 0);
+        // Refinement 2: the planet's disc (it moves in the transition) stays clear of the nebula in front of it.
+        const disc = planetState.opacity > 0.01 ? planetState.r : 0;
+        (near.uniforms.uDisc.value as THREE.Vector3).set(planetState.x, planetState.y, disc);
+        (far.uniforms.uDisc.value as THREE.Vector3).set(planetState.x, planetState.y, disc);
 
         rig.render(gl, aboutMotion.t, aboutMotion.step, { forceClouds: aboutMotion.frozen, glow: 0.22 * portraitState.formed });
 
