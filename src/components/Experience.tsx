@@ -1,12 +1,14 @@
-
 "use client";
 
+import { useEffect } from "react";
 import dynamic from "next/dynamic";
 import { chapterById } from "@/config/chapters";
 import { ClockReadout } from "@/dev/ClockReadout";
 import { DevTools } from "@/dev/DevTools";
+import { useChapterInput } from "@/state/chapterInput";
 import { useExperience } from "@/state/experience";
 import { useEnvironment } from "@/state/useEnvironment";
+import { AboutPanel } from "@/ui/about/AboutPanel";
 import { ArrivalHero } from "@/ui/ArrivalHero";
 import { BootScreen } from "@/ui/BootScreen";
 import { Notice } from "@/ui/Notice";
@@ -18,34 +20,48 @@ const Stage = dynamic(() => import("@/three/Stage"), { ssr: false });
 
 export function Experience({ hasResume }: { hasResume: boolean }) {
     useEnvironment();
+    useChapterInput();
     const chapter = useExperience((s) => s.to);
+    const from = useExperience((s) => s.from);
+    // Phase 4: during a transition both chapters' interfaces are mounted; the outgoing one is inert and hidden from assistive technology.
+    const leaving = from !== chapter ? from : undefined;
+    const showHero = chapter === "arrival" || leaving === "arrival";
+    const showAbout = chapter === "about" || leaving === "about";
+    useEffect(() => {
+        if (leaving !== "arrival") return;
+        const nodes = document.querySelectorAll<HTMLElement>(".hud-layer > .hero, .hud-layer > .scroll-hint");
+        for (const node of nodes) {
+            node.inert = true;
+            node.setAttribute("aria-hidden", "true");
+        }
+        return () => {
+            for (const node of nodes) {
+                node.inert = false;
+                node.removeAttribute("aria-hidden");
+            }
+        };
+    }, [leaving]);
     const intro = useExperience((s) => s.intro);
-
     // Phase 3B: after the cinematic (not after a skip or the plain cross-fade), the hero shows at about 30% during the reveal, then rises.
     const heroRise = useExperience((s) => (s.introKind === "full" || s.introKind === "short") && !s.introSkipped);
 
     return (
         // Phase 3: `data-intro` lets the stylesheet keep the nav, hero and scroll prompt hidden until the opening reveals them.
         // `display: contents` (globals.css) keeps this wrapper out of the layout.
-        <div className="intro-root" data-intro={intro} data-hero={heroRise ? "rise" : undefined}>
+        <div className="intro-root" data-intro={intro} data-hero={heroRise ? "rise" : undefined} data-chapter={chapter} data-leaving={leaving}>
             <div className="stage-layer">
                 <Stage />
             </div>
-
             <TopNav hasResume={hasResume} />
-
             <main className="hud-layer">
                 {/* Each finished chapter adds its own interface here. */}
-                {chapter === "arrival" ? <ArrivalHero hasResume={hasResume} /> : <h1 className="sr-only">Nipul Rathod portfolio</h1>}
+                {showHero ? <ArrivalHero hasResume={hasResume} /> : !showAbout && <h1 className="sr-only">Nipul Rathod portfolio</h1>}
+                {showAbout && <AboutPanel leaving={leaving === "about"} />}
                 <p className="sr-only" aria-live="polite">{chapterById[chapter].label}</p>
             </main>
-
-            {/* Phase 3C: persistent sound control, independent of chapter content. */}
             <SoundToggle />
-
             <Notice />
             <BootScreen />
-
             {process.env.NODE_ENV !== "production" && <DevTools />}
             {process.env.NODE_ENV !== "production" && <ClockReadout />}
         </div>
