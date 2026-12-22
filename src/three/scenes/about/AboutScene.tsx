@@ -14,6 +14,8 @@ import { AboutPlanet } from "./env/AboutPlanet";
 import { Ground } from "./env/Ground";
 import { Sky } from "./env/Sky";
 import { Storyboard } from "./transition/Storyboard";
+import { NebulaMatter } from "./transition/NebulaMatter";
+import { TextMatter } from "./transition/TextMatter";
 import { PhoneStory } from "./phoneStory";
 import { AboutPerf, aboutPerf } from "./perf";
 
@@ -57,6 +59,8 @@ function Layer({ name, children }: { name: string; children: ReactNode }) {
  * 4B-1: clock and framing over the director's dark background. 4B-2: the portrait. 4B-3: the environment (sky, planet, ground, nebula).
  * 4B-4: the storyboard between Arrival and About (transition/Storyboard.tsx). 4B-5: the collapse into the black hole, development only.
  * 4B-6: the phone story (the portrait and the ridges answer the content's scrolling) and About's own tier (quality.ts).
+ * 4C: the matter of the Arrival-to-About transformation: Arrival's nebula reorganising into About's (NebulaMatter) and Arrival's text
+ * gathering into About's (TextMatter); the portrait's own matter is part of PortraitField.
  */
 export default function AboutScene() {
     const portrait = useRef<THREE.Group>(null);
@@ -84,6 +88,8 @@ export default function AboutScene() {
                     <PortraitField />
                 </Layer>
             </group>
+            <NebulaMatter />
+            <TextMatter />
             <PhoneStory portrait={portrait} ground={ground} />
             {aboutPerf() && <AboutPerf />}
             {aboutCollapse() && (
