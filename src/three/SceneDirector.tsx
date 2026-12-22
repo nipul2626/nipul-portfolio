@@ -1,12 +1,12 @@
 "use client";
 
-import { lazy, Suspense, useEffect, useLayoutEffect, useMemo, useRef } from "react";
+import { lazy, Suspense, useEffect, useLayoutEffect, useMemo, useRef, type ReactNode } from "react";
 import { useFrame } from "@react-three/fiber";
-import gsap from "gsap";
 import * as THREE from "three";
-import { chapterById, DESIGN_ASPECT } from "@/config/chapters";
+import { chapterById, DESIGN_ASPECT, type ChapterId } from "@/config/chapters";
 import { pointer, stats, transition, useExperience } from "@/state/experience";
 import { markSceneCommitted } from "@/state/loadProgress";
+import { CHAPTER_READY_WAIT, chapterGroups, chapterReady, isChapterInPlace } from "./chapterGroups";
 import { CHAPTER_SCENES } from "./chapterScenes";
 import { SceneBoundary } from "./SceneBoundary";
 import { chaptersVisible, reportOpeningFailure } from "./scenes/opening/timeline";
@@ -21,6 +21,40 @@ function fitFov(fov: number, aspect: number) {
   return Math.min(THREE.MathUtils.radToDeg(Math.atan(half)) * 2, 75);
 }
 
+/** Phase 4: the longest step the transition clock takes in one frame, so a stalled or hidden tab resumes from the same frame. */
+const TRANSITION_MAX_STEP = 1 / 30;
+
+/** The director's ease (the Phase 1 tween's power2.inOut). */
+function easeInOut(t: number) {
+  return t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
+}
+
+/** Phase 4: each mounted chapter in its own group, so a chapter transition can show or hide the outgoing world as a whole. */
+function ChapterGroup({ id, children }: { id: ChapterId; children: ReactNode }) {
+  const ref = useRef<THREE.Group>(null);
+  useLayoutEffect(() => {
+    const group = ref.current;
+    if (!group) return;
+    chapterGroups[id] = group;
+    return () => {
+      if (chapterGroups[id] === group) delete chapterGroups[id];
+      // Phase 4: a chapter now unmounts when the visitor leaves it. Skinned meshes each hold a skeleton whose bone texture is not freed
+      // with the mesh, so a chapter rebuilt on every return would leave one texture per skeleton behind (84 for the astronaut). This runs
+      // before the chapter's objects are removed, and only frees GPU data three rebuilds on demand, so the chapter's own code is untouched.
+      const skeletons = new Set<THREE.Skeleton>();
+      group.traverse((o) => {
+        if ((o as THREE.SkinnedMesh).isSkinnedMesh) skeletons.add((o as THREE.SkinnedMesh).skeleton);
+      });
+      skeletons.forEach((s) => s.dispose());
+    };
+  }, [id]);
+  return (
+      <group ref={ref} name={`chapter-${id}`}>
+        {children}
+      </group>
+  );
+}
+
 /** Phase 3: a chapter scene failed (an essential file, or an error while building it). Renders nothing, as before, and tells the store. */
 function SceneFailed() {
   useEffect(() => {
@@ -30,8 +64,15 @@ function SceneFailed() {
 }
 
 /** Phase 3: committed together with the chapter scene, once its Suspense has resolved, so the loading measurement knows it is in. */
-function Committed({ id }: { id: string }) {
-  useLayoutEffect(() => markSceneCommitted(id), [id]);
+function Committed({ id }: { id: ChapterId }) {
+  useLayoutEffect(() => {
+    markSceneCommitted(id);
+    // Phase 4: the transition into this chapter may start (SceneDirector's clock waits for it).
+    chapterReady[id] = true;
+    return () => {
+      delete chapterReady[id];
+    };
+  }, [id]);
   return null;
 }
 
@@ -69,20 +110,37 @@ export function SceneDirector() {
       [],
   );
 
-  useEffect(() => {
-    if (from === to) {
+  // Phase 4: the transition runs on rendered frames (not on a timer), each step capped, so every chapter layer and the About panel read
+  // the same clock and a hidden tab simply pauses it. The store sets `duration` when a transition starts; this advances it and settles.
+  const settled = useRef("");
+  const waiting = useRef({ key: "", waited: 0 });
+  useFrame((_, delta) => {
+    const { from: a, to: b, settle } = useExperience.getState();
+    if (a === b) {
       transition.progress = 1;
+      settled.current = "";
       return;
     }
-    const tween = gsap.fromTo(
-        transition,
-        { progress: 0 },
-        { progress: 1, duration: 1.6, ease: "power2.inOut", onComplete: useExperience.getState().settle },
-    );
-    return () => {
-      tween.kill();
-    };
-  }, [from, to]);
+    const key = `${a}>${b}`;
+    if (settled.current === key) return;
+    // The clock starts once the incoming chapter's world is in place (its files decoded), or after CHAPTER_READY_WAIT seconds anyway.
+    const w = waiting.current;
+    if (w.key !== key) {
+      w.key = key;
+      w.waited = 0;
+    }
+    if (transition.elapsed === 0 && transition.duration > 0 && !isChapterInPlace(b) && w.waited < CHAPTER_READY_WAIT) {
+      w.waited += Math.min(delta, TRANSITION_MAX_STEP);
+      return;
+    }
+    transition.elapsed += Math.min(delta, TRANSITION_MAX_STEP);
+    const linear = transition.duration > 0 ? Math.min(1, transition.elapsed / transition.duration) : 1;
+    transition.progress = easeInOut(linear);
+    if (linear >= 1) {
+      settled.current = key;
+      settle();
+    }
+  }, -101);
 
   useFrame((state, delta) => {
     const a = chapterById[from];
@@ -129,12 +187,14 @@ export function SceneDirector() {
           {mounted.map((id) => {
             const Scene = CHAPTER_SCENES[id];
             return Scene ? (
-                <SceneBoundary key={id} fallback={<SceneFailed />}>
-                  <Suspense fallback={null}>
-                    <Scene />
-                    <Committed id={id} />
-                  </Suspense>
-                </SceneBoundary>
+                <ChapterGroup key={id} id={id}>
+                  <SceneBoundary fallback={<SceneFailed />}>
+                    <Suspense fallback={null}>
+                      <Scene />
+                      <Committed id={id} />
+                    </Suspense>
+                  </SceneBoundary>
+                </ChapterGroup>
             ) : null;
           })}
         </group>
