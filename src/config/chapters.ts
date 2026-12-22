@@ -1,3 +1,4 @@
+import { aboutPreview, TRANSITION_SECONDS } from "./about";
 import { ARRIVAL_CAMERA } from "./arrival";
 
 export type ChapterId = "arrival" | "about" | "skills" | "projects" | "contact";
@@ -8,15 +9,16 @@ export interface Chapter {
   /** Nav underline style, taken from each chapter's reference. */
   accent: "light" | "ember";
   background: string;
-  /** Arrival uses the approved camera; the others stay provisional until each chapter is matched against its reference. */
+  /** Arrival and About use the approved camera; the others stay provisional until each chapter is matched against its reference. */
   camera: { position: [number, number, number]; target: [number, number, number]; fov: number };
 }
 
 export const CHAPTERS: Chapter[] = [
   { id: "arrival", label: "Arrival", accent: "light", background: "#030206",
     camera: ARRIVAL_CAMERA },
+  // Phase 4: About shares Arrival's camera, so the director never moves it between the two (the transition happens in the layers).
   { id: "about", label: "About", accent: "ember", background: "#050206",
-    camera: { position: [0, 1.5, 13], target: [0, 1.5, 0], fov: 40 } },
+    camera: ARRIVAL_CAMERA },
   { id: "skills", label: "Skills", accent: "ember", background: "#040106",
     camera: { position: [0, 5, 14], target: [0, 0, 0], fov: 40 } },
   { id: "projects", label: "Projects", accent: "ember", background: "#06020a",
@@ -35,7 +37,15 @@ export const isChapterId = (value: string): value is ChapterId => value in chapt
  */
 export const READY_CHAPTERS: readonly ChapterId[] = ["arrival"];
 
-export const isChapterReady = (id: ChapterId) => READY_CHAPTERS.includes(id);
+export const isChapterReady = (id: ChapterId) => READY_CHAPTERS.includes(id) || (id === "about" && aboutPreview());
+
+/** Phase 4: how long the director's transition between two chapters lasts, in seconds. */
+export function transitionSeconds(from: ChapterId, to: ChapterId, reducedMotion: boolean): number {
+  if (reducedMotion) return TRANSITION_SECONDS.reduced;
+  if (from === "arrival" && to === "about") return TRANSITION_SECONDS.arrivalToAbout;
+  if (from === "about" && to === "arrival") return TRANSITION_SECONDS.aboutToArrival;
+  return TRANSITION_SECONDS.fallback;
+}
 
 /** Put your PDF at public/resume/Nipul-Rathod-Resume.pdf */
 export const RESUME_PATH = "/resume/Nipul-Rathod-Resume.pdf";
