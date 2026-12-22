@@ -61,11 +61,91 @@ function profile(points: readonly (readonly [number, number])[]) {
 
 export type Tier = "high" | "medium" | "low";
 
+/** A mountain of a strip's silhouette: apex x, height (design px), left and right half-widths at the base line, side sharpness. */
+interface Peak {
+    x: number;
+    h: number;
+    wl: number;
+    wr: number;
+    e: number;
+}
+
+/** Piecewise-linear envelope through [x, k] points. */
+function envelope(points: readonly (readonly [number, number])[], x: number) {
+    if (x <= points[0][0]) return points[0][1];
+    for (let i = 1; i < points.length; i++) {
+        if (x <= points[i][0]) {
+            const [x0, k0] = points[i - 1];
+            const [x1, k1] = points[i];
+            return k0 + ((k1 - k0) * (x - x0)) / (x1 - x0);
+        }
+    }
+    return points[points.length - 1][1];
+}
+
 /**
- * One ridge strip (blueprint section 5): a heightfield facing the camera, from its crest down below the drawn area. Every vertex is placed
- * with designToWorld, so the silhouette is exactly the traced crest (plus ridged roughness) at any screen size, while the depth varies
- * with ridged multifractal relief: the lower slopes come nearer and the surface has true parallax and shading.
- * Attributes: `aCrest` = design px below the crest line (for crest light and the cracks), `aV` = 0 at the crest to 1 at the bottom.
+ * Refinement 2: the strip's mountains. Apexes spread irregularly across the width (stratified, jittered), heights from a power law (many
+ * small, a few dominant), asymmetric sides with concave flanks, so the silhouette is a range of distinct sharp peaks, never a repeated
+ * sawtooth. Heights follow the strip's envelope: high on the left, low under the content column and toward the planet.
+ */
+function peaksOf(index: number): Peak[] {
+    const P = RIDGES.peaks[index];
+    const area = ENVIRONMENT.area;
+    let a = (0x9e37 + index * 7919) >>> 0;
+    const rand = () => {
+        a = (a + 0x6d2b79f5) >>> 0;
+        let t = a;
+        t = Math.imul(t ^ (t >>> 15), t | 1);
+        t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+        return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+    const out: Peak[] = [];
+    for (let i = 0; i < P.count; i++) {
+        const x = area.x + ((i + 0.5 + (rand() - 0.5) * 0.9) * area.width) / P.count;
+        const h = (P.height[0] + (P.height[1] - P.height[0]) * Math.pow(rand(), 1.8)) * envelope(P.envelope, x);
+        const w = h * (P.spread[0] + (P.spread[1] - P.spread[0]) * rand()) + 10;
+        out.push({ x, h, wl: w * (0.65 + 0.7 * rand()), wr: w * (0.65 + 0.7 * rand()), e: 1.25 + 0.7 * rand() });
+    }
+    return out;
+}
+
+/** The silhouette height of the strip's mountains at design x (design px above the base line). */
+function peakHeight(peaks: Peak[], x: number) {
+    let best = 0;
+    for (const p of peaks) {
+        const w = x < p.x ? p.wl : p.wr;
+        const t = Math.abs(x - p.x) / w;
+        if (t < 1) best = Math.max(best, p.h * Math.pow(1 - t, p.e));
+    }
+    return best;
+}
+
+/**
+ * Relief (design px toward the camera) of the mountains' bodies at (x, y): each peak is a pyramid whose spine runs from the apex down the
+ * slope and widens as it goes, so its two flanks face left and right and the side lights split them into lit and shadowed planes.
+ */
+function peakRelief(peaks: Peak[], base: number, x: number, y: number) {
+    let best = 0;
+    for (const p of peaks) {
+        const apex = base - p.h;
+        const dy = y - apex;
+        if (dy <= 0) continue;
+        const w = (x < p.x ? p.wl : p.wr) * (1 + (0.6 * dy) / Math.max(p.h, 8));
+        const t = Math.abs(x - p.x) / w;
+        if (t >= 1) continue;
+        const fall = 1 - THREE.MathUtils.smoothstep(dy, p.h * 1.5, p.h * 3.5);
+        best = Math.max(best, p.h * 0.9 * Math.pow(1 - t, 1.25) * fall * Math.min(1, dy / 6));
+    }
+    return best;
+}
+
+/**
+ * One ridge strip (blueprint section 5; refinement 2): a heightfield facing the camera, from its crest down below the drawn area. Every
+ * vertex is placed with designToWorld, so the silhouette is exactly the crest at any screen size, while the depth varies with the relief:
+ * the mountains' pyramids, ridged spurs and rock masses, gullies, strata ledges, and the lower slopes leaning toward the camera, so the
+ * surface has true parallax and shading.
+ * Attributes: `aCrest` = design px below the crest line (for the cracks), `aV` = 0 at the crest to 1 at the bottom, `aShade` = baked
+ * (cavity, left shadow, right shadow).
  */
 export function ridgeGeometry(index: number, tier: Tier) {
     const strip = RIDGES.strips[index];
@@ -78,22 +158,27 @@ export function ridgeGeometry(index: number, tier: Tier) {
     const crest = new Float32Array(cols * rows);
     const vv = new Float32Array(cols * rows);
     const top = new Float32Array(cols);
+    const baseY = new Float32Array(cols);
     const n2 = makeNoise(0x7a3 + index * 37);
+    const peaks = peaksOf(index);
     for (let i = 0; i < cols; i++) {
         const x = area.x + (i / (cols - 1)) * area.width;
-        // Jagged peaks: ridged noise along the crest, scaled by the strip's roughness (4B-R3: plus broken, rocky detail: small
-        // knuckles, occasional spires, and flat-topped shoulders that end in short drops).
-        const base = crestAt(x) - strip.rough * (ridged(n, x * 0.012, 3.7, 5) * 1.6 - 0.4);
-        const knuckles = strip.rough * 0.45 * (ridged(n2, x * 0.05, 1.3, 3) - 0.35);
-        const spire = strip.rough * 1.1 * Math.pow(ridged(n2, x * 0.021, 7.9, 2), 5);
-        const shelf = strip.rough * 0.6 * (THREE.MathUtils.smoothstep(n2(x * 0.008, 4.4), 0.45, 0.55) - 0.5);
-        top[i] = base - knuckles - spire - shelf;
+        baseY[i] = crestAt(x);
+        // The mountains, then broken rocky detail scaled by how high the rock stands there (rough on the peaks, calmer in the valleys):
+        // small knuckles, occasional spires, flat-topped shoulders that end in short drops.
+        const ph = peakHeight(peaks, x);
+        const k = 0.35 + 0.65 * Math.min(1, ph / 40);
+        const jag = strip.rough * 0.55 * (ridged(n, x * 0.03, 3.7, 4) - 0.3) * k;
+        const knuckles = strip.rough * 0.4 * (ridged(n2, x * 0.07, 1.3, 3) - 0.35) * k;
+        const spire = strip.rough * 0.9 * Math.pow(ridged(n2, x * 0.021, 7.9, 2), 5) * k;
+        const shelf = strip.rough * 0.45 * (THREE.MathUtils.smoothstep(n2(x * 0.008, 4.4), 0.45, 0.55) - 0.5);
+        top[i] = baseY[i] - ph - jag - knuckles - spire - shelf;
         // Keep clear of the content column (a soft maximum, so the crest flattens smoothly instead of being cut).
         const c = RIDGES.clear;
         const inside = THREE.MathUtils.smoothstep(x, c.x0 - 80, c.x0) * (1 - THREE.MathUtils.smoothstep(x, c.x1, c.x1 + 80));
         const floor = c.y * inside + -1e4 * (1 - inside);
-        const k = 8;
-        top[i] = top[i] > floor ? top[i] + k * Math.log1p(Math.exp((floor - top[i]) / k)) : floor + k * Math.log1p(Math.exp((top[i] - floor) / k));
+        const kk = 8;
+        top[i] = top[i] > floor ? top[i] + kk * Math.log1p(Math.exp((floor - top[i]) / kk)) : floor + kk * Math.log1p(Math.exp((top[i] - floor) / kk));
     }
     // Relief toward the camera (design px), kept for the shading bake below.
     const R = new Float32Array(cols * rows);
@@ -105,7 +190,9 @@ export function ridgeGeometry(index: number, tier: Tier) {
             const x = area.x + (i / (cols - 1)) * area.width;
             const y = top[i] + (RIDGES.bottom - top[i]) * ve;
             // Relief, in design px of depth: ridged spurs running down the slopes, and the lower slope leaning toward the camera.
-            let relief = ridged(n, x * 0.009, y * 0.016 + 11, 5) * 46 + ridged(n, x * 0.03, y * 0.05 + 3, 3) * 12;
+            let relief = ridged(n, x * 0.009, y * 0.016 + 11, 5) * 36 + ridged(n, x * 0.03, y * 0.05 + 3, 3) * 12;
+            // refinement 2: the mountains' own bodies (pyramids under each peak)
+            relief += peakRelief(peaks, baseY[i], x, y) * RIDGES.peakRelief;
             // 4B-R3: big rock masses (buttresses and boulders tens of px across), so the light finds whole lit and shadowed faces
             relief += ridged(n2, x * 0.0045 + 3.3, y * 0.007 + 5.1, 3) * RIDGES.masses[index];
             // 4B-R3: gullies cut down the slopes, and strata: the slope steps forward in ledges (flat faces, then a lip that catches the
@@ -189,11 +276,11 @@ export function ridgeTriangles(tier: Tier) {
  * Rocks (the hero rock and the asteroids, uRock = 1) keep their approved shading exactly: `rockShade` is unchanged.
  *
  * Ridges: Arrival's own rock scans (colour, normal and AO/roughness maps, loaded once and shared, read only) projected from three directions
- * at two scales; the relief's strata, gullies and cavities, and the shadows it casts across itself, baked per vertex (aShade). Lit by the
- * nebula around it: amber and orange from the horizon glow on the left, magenta and violet from above the portrait, cobalt and cyan from
- * the cool expanse on the right, coral from the planet's limb, a dim violet sky. The lights sit behind the ridges, so they rake across the
- * rock and its crests catch them where the surface turns toward them (no drawn outline). Faint cracks glow only deep in crevices. Haze by
- * depth takes the nebula's colours, and a slow mist drifts in the far valleys.
+ * at two scales, with Arrival's baked terrain picture as the rock's structure; the relief's mountains, strata, gullies and cavities, and the
+ * shadows it casts across itself, baked per vertex (aShade). Refinement 2: lit only by the warm nebula around it (the fire behind the left
+ * rocks as a raking key that falls in pools, magenta from above the portrait, crimson from the upper right, the planet's orange limb from
+ * behind on the right), so whole faces catch strong light while others stay dark; edges glow only where the rock itself turns toward a
+ * light behind it (no drawn outline). Faint heat in the crevices. Haze by depth in the nebula's dark crimson, plum and wine.
  */
 export const GROUND_VERTEX = /* glsl */ `
 attribute float aCrest, aV;
@@ -298,45 +385,51 @@ vec3 ridgeShadeB(vec3 P, vec3 N0, float crestD, float vV, vec3 shade, vec2 bump)
   vec3 scan=mix(triS(pA,wt), triS(pB,wt), 0.5);
   vec3 arm=mix(triT(tArm,pA,wt), triT(tArm,pB,wt), 0.4);
   float lum=dot(scan,vec3(0.3,0.59,0.11));
-  // material: dark basalt and a warmer weathered stone, banded with the strata and broken by noise; a little pale dust on what faces up
+  // material: dark basalt and a warmer, iron-red weathered stone, banded with the strata and broken by noise; whole faces differ
   float band=vn(vec2(d.x*0.004, d.y*0.09+vn(d*0.01)*3.));
-  vec3 stone=mix(vec3(0.085,0.07,0.068), vec3(0.15,0.115,0.095), smoothstep(0.35,0.75,band));
+  vec3 stone=mix(vec3(0.08,0.066,0.064), vec3(0.15,0.105,0.085), smoothstep(0.35,0.75,band));
+  float kind=smoothstep(0.35,0.7,vn(d*0.006+vec2(5.3,1.1)));
+  stone*=mix(vec3(0.92,0.9,0.92), vec3(1.12,0.9,0.76), kind);
   vec3 rock=terrainRock(d);
   float rl=dot(rock,vec3(0.3,0.59,0.11));
   // Arrival's rock gives the structure and its hue; the scans add grain
   vec3 alb=stone*(0.25+1.5*lum)*(0.35+6.0*rl)+rock*0.6;
   float up=smoothstep(0.35,0.85,N.y);
-  alb=mix(alb, vec3(0.2,0.17,0.17)*(0.7+0.6*lum), up*0.35*(1.-far));
+  alb=mix(alb, vec3(0.16,0.12,0.11)*(0.7+0.6*lum), up*0.3*(1.-far));
   float ao=mix(1.,arm.r,0.8)*mix(1.0,shade.x,0.85);
   float rough=clamp(0.5+arm.g*0.5,0.45,1.0);
-  // regions of the sky around (design px): the glow behind the left rocks, the portrait's magenta above, the cool expanse, the planet
-  float left=1.-smoothstep(150.,900.,d.x), mid=smoothstep(150.,450.,d.x)*(1.-smoothstep(650.,1050.,d.x)), right=smoothstep(700.,1300.,d.x);
-  float planet=smoothstep(1100.,1500.,d.x);
+  // Refinement 2: lit by the nebula around it, all warm: the fire low behind the left rocks (the key: amber and molten orange, from the
+  // upper left and in front, so the faces turned toward it blaze and the others fall dark), magenta and violet from above the portrait, crimson and raspberry from the upper right, and the
+  // planet's orange limb low behind on the right. The key falls in pools along the ranges, so some stretches catch strong light and
+  // others stay dark, as in the reference.
+  float left=1.-smoothstep(150.,900.,d.x), mid=smoothstep(150.,450.,d.x)*(1.-smoothstep(650.,1050.,d.x)), right=smoothstep(800.,1300.,d.x);
+  float planet=smoothstep(1050.,1450.,d.x);
+  float pool=smoothstep(0.32,0.72,vn(vec2(d.x*0.0045+3.1, 1.7)))*0.85+0.15;
+  float pool2=smoothstep(0.4,0.75,vn(vec2(d.x*0.006+8.3, 4.1)));
   vec3 V=vec3(0.,0.,1.);
-  // key: the horizon glow, low from the left and in front (as the portrait's own key); magenta from above the portrait; the cool expanse
-  // from the upper right; the planet's coral limb low behind on the right (it rims the rock)
-  vec3 L1=normalize(vec3(-0.9,0.3,0.22)), L2=normalize(vec3(-0.1,0.9,0.15)), L3=normalize(vec3(0.85,0.4,0.18)), L4=normalize(vec3(0.92,0.08,-0.35));
-  // each stretch of ridge is lit mainly by the light nearest it, so its faces split into lit and shadowed planes
-  vec3 c1=vec3(1.0,0.45,0.14)*(0.08+2.0*left);
-  vec3 c2=vec3(0.75,0.32,0.42)*(0.03+0.45*mid);
-  vec3 c3=vec3(0.2,0.42,1.0)*(0.05+1.2*right);
-  vec3 c4=vec3(1.0,0.38,0.2)*1.8*planet;
-  float w1=pow(max(dot(N,L1),0.),1.4)*shade.y, w2=max(dot(N,L2),0.), w3=pow(max(dot(N,L3),0.),1.4)*shade.z, w4=max(dot(N,L4),0.)*shade.z;
-  // sky (violet above, almost nothing below) and the faintest fill from the viewer's side, so faces toward us are dark but legible
-  vec3 sky=mix(vec3(0.003,0.002,0.004), vec3(0.03,0.024,0.05), N.y*0.5+0.5);
+  vec3 L1=normalize(vec3(-0.75,0.4,0.5)), L2=normalize(vec3(-0.1,0.9,0.15)), L3=normalize(vec3(0.7,0.45,0.45)), L4=normalize(vec3(0.9,0.12,-0.3));
+  vec3 c1=vec3(1.0,0.42,0.1)*(0.04+3.4*left*pool);
+  vec3 c2=vec3(1.0,0.34,0.16)*(0.03+1.8*(0.35+0.65*mid)*pool2);
+  vec3 c3=vec3(0.9,0.2,0.16)*(0.03+0.9*right*pool);
+  vec3 c4=vec3(1.0,0.42,0.14)*2.8*planet;
+  // hard falloffs: only the faces turned toward a light catch it, the rest stay in deep shadow; the light from above finds the tops of
+  // the ridges and ledges only
+  float w1=pow(max(dot(N,L1),0.),2.6)*shade.y, w2=pow(max(dot(N,L2),0.),5.), w3=pow(max(dot(N,L3),0.),2.5)*shade.z, w4=pow(max(dot(N,L4),0.),2.)*shade.z;
+  // sky (dark plum above, almost nothing below) and the faintest fill from the viewer's side, so faces toward us are dark but legible
+  vec3 sky=mix(vec3(0.003,0.002,0.003), vec3(0.03,0.016,0.028), N.y*0.5+0.5);
   vec3 diffuse=c1*w1+c2*w2+c3*w3+c4*w4;
-  vec3 col=alb*(diffuse*ao+sky*ao+vec3(0.012,0.010,0.016)*ao);
+  vec3 col=alb*(diffuse*ao+sky*ao+vec3(0.01,0.007,0.009)*ao);
   // ledge lips and the tops of the strata catch the dim sky
-  col+=alb*smoothstep(0.7,0.95,N.y)*vec3(0.1,0.08,0.11)*ao*(1.-far);
+  col+=alb*smoothstep(0.7,0.95,N.y)*vec3(0.08,0.05,0.06)*ao*(1.-far);
   // a little sheen where the rock is smoother, toward the strongest lights
   float gloss=pow(2./rough-1.,2.)*4.;
-  vec3 H1=normalize(L1+V), H3=normalize(L3+V), H4=normalize(L4+V);
-  col+=(c1*pow(max(dot(N,H1),0.),gloss)*shade.y+c3*pow(max(dot(N,H3),0.),gloss)*shade.z+c4*pow(max(dot(N,H4),0.),gloss)*shade.z)*0.04*(1.-rough)*ao;
-  // backlit crests: the edge of the rock where it turns away from us glows faintly in the light behind it, broken by the rock itself
-  float edge=pow(1.-max(N.z,0.),3.)*exp(-crestD/5.)*smoothstep(0.35,0.7,lum+0.25*vn(d*0.07));
-  col+=(c1*0.5+c2*0.4+c3*0.45+c4*0.5)*edge*0.08*(1.-far*0.6);
-  // the lower slopes fall into shadow (the content and the page's bottom stay calm)
-  col*=mix(1.,0.3,smoothstep(0.05,0.6,vV));
+  vec3 H1=normalize(L1+V), H4=normalize(L4+V);
+  col+=(c1*pow(max(dot(N,H1),0.),gloss)*shade.y+c4*pow(max(dot(N,H4),0.),gloss)*shade.z)*0.05*(1.-rough)*ao;
+  // faces turned away from us toward a light behind them glow at their edges (the rim follows the rock's own form, never a drawn line)
+  float rimF=pow(1.-max(N.z,0.),2.5)*smoothstep(0.3,0.7,lum+0.25*vn(d*0.07));
+  col+=alb*(c1*max(dot(N,L1),0.)*shade.y+c4*max(dot(N,L4),0.)*shade.z)*rimF*1.2*(1.-far*0.5);
+  // the lower slopes fall into shadow (the content and the page's bottom stay calm); the foreground stays darkest
+  col*=mix(1.,0.25,smoothstep(25.,200.,crestD)*smoothstep(0.02,0.3,vV));
   // faint glowing cracks: heat in the rock's own crevices (the baked cavities of its gullies and ledges), in short broken pieces, each
   // stretch pulsing on its own 9 to 17 s cycle; never a drawn line
   float cell=h2(vec2(floor(d.x/120.),3.));
@@ -345,12 +438,12 @@ vec3 ridgeShadeB(vec3 P, vec3 N0, float crestD, float vV, vec3 shade, vec2 bump)
   float crevice=pow(1.-smoothstep(0.35,0.85,shade.x),2.)*(1.-smoothstep(0.3,0.7,arm.r));
   float pieces=smoothstep(0.55,0.75,vn(d*0.03+7.7))*smoothstep(0.4,0.7,vn(vec2(d.x*0.008,1.7)));
   float zone=smoothstep(4.,12.,crestD)*(1.-smoothstep(60.,140.,crestD))*(1.-far);
-  col+=vec3(1.0,0.28,0.04)*crevice*pieces*zone*pulse*uCrackK*0.35;
-  // haze by depth in the nebula's colours (warm low on the left, violet in the middle, blue toward the cool side), and a slow valley mist
-  // (aerial perspective: the far strips are paler and cooler than the near rock, as Arrival's distant mountains)
-  vec3 fogC=mix(mix(vec3(0.07,0.03,0.045), vec3(0.06,0.04,0.1), smoothstep(250.,700.,d.x)), vec3(0.035,0.055,0.13), smoothstep(800.,1350.,d.x));
+  col+=vec3(1.0,0.24,0.04)*crevice*pieces*zone*pulse*uCrackK*0.3*(0.3+0.7*left);
+  // aerial perspective in the nebula's own dark colours (crimson low on the left, plum in the middle, a warm wine toward the planet): the
+  // far ranges are softer and lighter than the near rock, never lavender or grey; a slow mist drifts in the far valleys
+  vec3 fogC=mix(mix(vec3(0.032,0.008,0.009), vec3(0.026,0.008,0.016), smoothstep(250.,700.,d.x)), vec3(0.034,0.009,0.011), smoothstep(900.,1350.,d.x));
   float mist=smoothstep(0.08,0.4,vV)*smoothstep(0.35,0.7,vn(vec2(d.x*0.004+uTime*0.006, d.y*0.01)))*far;
-  col=mix(col, fogC, clamp(far*far*0.9*(0.6+0.4*(1.-vV))+mist*0.35,0.,1.));
+  col=mix(col, fogC, clamp(far*far*0.75*(0.6+0.4*(1.-vV))+mist*0.25,0.,1.));
   return pow(max(col,0.),vec3(1./2.2));
 }
 vec3 ridgeShade(vec3 P, vec3 N0, float crestD, float vV, vec3 shade){ return ridgeShadeB(P, N0, crestD, vV, shade, vec2(0.)); }
