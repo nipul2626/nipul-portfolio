@@ -73,6 +73,18 @@ void main() {
 }
 `;
 
+/**
+ * 4C perf: the spring simulation's material options (it draws into the two-target state). Shared with the program warm-up
+ * (prepare/programs.ts), so the program compiled ahead of the transition is exactly this one.
+ */
+export const REPEL_MATERIAL: THREE.ShaderMaterialParameters = {
+    glslVersion: THREE.GLSL3,
+    vertexShader: SIM_VERTEX,
+    fragmentShader: SIM_FRAGMENT,
+    depthTest: false,
+    depthWrite: false,
+};
+
 const CLEAR_KEEP = new THREE.Color();
 
 const stateTarget = (w: number, h: number) => {
@@ -126,9 +138,7 @@ export class PortraitRepel {
         this.targets = [stateTarget(REPEL_WIDTH, this.rows), stateTarget(REPEL_WIDTH, this.rows)];
         const P = PORTRAIT_REPEL;
         this.material = new THREE.ShaderMaterial({
-            glslVersion: THREE.GLSL3,
-            vertexShader: SIM_VERTEX,
-            fragmentShader: SIM_FRAGMENT,
+            ...REPEL_MATERIAL,
             uniforms: {
                 uRef: { value: this.ref },
                 uOffset: { value: null },
@@ -143,8 +153,6 @@ export class PortraitRepel {
                 uShape: { value: new THREE.Vector2(P.depthPush, P.jitter) },
                 uDt: { value: 0 },
             },
-            depthTest: false,
-            depthWrite: false,
         });
         this.quad = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), this.material);
         this.quad.frustumCulled = false;
