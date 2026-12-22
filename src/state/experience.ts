@@ -66,7 +66,32 @@ let noticeCount = 0;
  * each rendered frame's delta capped at 1/30 s, so a hidden tab pauses it and it resumes from the same frame), `duration` its length,
  * and `progress` the eased 0..1 the director's camera and background use.
  */
-export const transition = { progress: 1, elapsed: 0, duration: 0 };
+export const transition = {
+    progress: 1,
+    elapsed: 0,
+    duration: 0,
+    /**
+     * Phase 4C: the clock this transition follows, when one is set (the soundtrack sets it while a transition's score plays, so the
+     * picture and the music share one clock). Called by the director each frame with the current `elapsed` and the frame's capped
+     * step; returns the new `elapsed` (never less than the current one). Null: the director's own frame clock.
+     */
+    follow: null as null | ((elapsed: number, step: number) => number),
+    /** Phase 4C: 1 normally; above 1 while a skip hurries the rest of the transition (skipTransition). */
+    rush: 1,
+};
+
+/**
+ * Phase 4C: skip the rest of the running transition (Escape, or the Skip control). Nothing is cut: the remaining time plays `rush` times
+ * faster, so it ends within `seconds`. Returns false if there is nothing left to skip.
+ */
+export function skipTransition(seconds: number): boolean {
+    const { from, to } = useExperience.getState();
+    if (from === to || transition.rush > 1 || transition.duration <= 0) return false;
+    const left = transition.duration - transition.elapsed;
+    if (left <= seconds) return false;
+    transition.rush = left / seconds;
+    return true;
+}
 /**
  * `rawX`/`rawY` (-1..1, y up) are the cursor itself, `active` is true while a mouse or pen is over the page (touch never sets it).
  * `x`/`y` are the camera parallax input that the Phase 1 director reads. They are kept at 0 on purpose: the Arrival environment must not
@@ -106,6 +131,7 @@ export const useExperience = create<ExperienceState>((set) => ({
             // Phase 4: reduced motion gets a short cross-fade instead of a cut (the director picks its length).
             transition.progress = instant ? 1 : 0;
             transition.elapsed = 0;
+            transition.rush = 1;
             transition.duration = instant ? 0 : transitionSeconds(s.to, id, s.reducedMotion);
             return { from: instant ? id : s.to, to: id, queued: null };
         }),
