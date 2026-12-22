@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useRef } from "react";
 import { useFrame, useLoader, useThree } from "@react-three/fiber";
 import * as THREE from "three";
-import { ENVIRONMENT, NEBULA_WAKE, PORTRAIT } from "@/config/about";
+import { ABOUT_REVEAL, ENVIRONMENT, NEBULA_WAKE, PORTRAIT } from "@/config/about";
 import { designToWorld, PXU } from "@/config/arrival";
 import { framing } from "@/three/scenes/arrival/interaction";
 import { viaAboutManager } from "../assets";
@@ -67,7 +67,12 @@ function stepWake(w: Wake, delta: number) {
 }
 
 /** Exported for tests and the transition (4B-4): where the content rectangle is, in design px (z = 0: none). */
-export const nebulaState = { panel: new THREE.Vector4(), opacity: 1 };
+export const nebulaState = {
+    panel: new THREE.Vector4(),
+    opacity: 1,
+    /** 4C: the Arrival-to-About clock while About's nebula forms out of Arrival's matter (ABOUT_REVEAL); 99 = formed. */
+    reveal: 99,
+};
 /** 4B-5: what the collapse's cloud particles sample (the layers' own light targets, and the design rectangle they cover). */
 export const nebulaView = { rig: null as NebulaRig | null };
 
@@ -134,6 +139,7 @@ export function Nebula() {
                     uPanelKeep: { value: ENVIRONMENT.readability.near },
                     uPanelFall: { value: ENVIRONMENT.readability.falloff },
                     uBloomK: { value: ENVIRONMENT.bloom },
+                    uReveal: { value: new THREE.Vector3(99, ABOUT_REVEAL.edge, ABOUT_REVEAL.flare) },
                 },
                 transparent: true,
                 blending: THREE.AdditiveBlending,
@@ -227,6 +233,7 @@ export function Nebula() {
             mesh.scale.set(r.z * PXU * depth, r.w * PXU * depth, 1);
             (mat.uniforms.uRect.value as THREE.Vector4).copy(r);
             mat.uniforms.uOpacity.value = nebulaState.opacity;
+            (mat.uniforms.uReveal.value as THREE.Vector3).x = nebulaState.reveal;
             mat.uniforms.uHold.value = portraitState.formed;
             mat.uniforms.uBloom.value = rig.bloom;
         };
