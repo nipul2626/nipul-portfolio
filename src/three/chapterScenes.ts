@@ -7,4 +7,5 @@ import type { ChapterId } from "@/config/chapters";
  */
 export const CHAPTER_SCENES: Partial<Record<ChapterId, ComponentType>> = {
     arrival: lazy(() => import("./scenes/arrival/ArrivalScene")),
+    about: lazy(() => import("./scenes/about/AboutScene")),
 };
