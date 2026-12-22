@@ -105,6 +105,12 @@ export function buildPortraitPoints(dataPx: Pixels, colourPx: Pixels, count: num
     const seed = new Float32Array(n);
     // Formation rank (milestone 4B-4): from the outline inward. 0 = first.
     const rank = new Float32Array(n);
+    // 4C: the order the portrait forms in, separate from `rank` (which the collapse uses): silhouette first (hair, shoulders), then the
+    // face, the features last (FORMATION.rank weights), with a wide scatter.
+    const formRank = new Float32Array(n);
+    const [wInner, wFeature, wScatter] = FORMATION.rank;
+    // Its own generator, so every point keeps exactly the seed and rank it had before (the approved portrait at rest is unchanged).
+    const formRand = mulberry32(53);
     for (let k = 0; k < n; k++) {
         const i = order[k];
         uv[k * 2] = raw[i * 4];
@@ -117,13 +123,15 @@ export function buildPortraitPoints(dataPx: Pixels, colourPx: Pixels, count: num
         // The order the portrait forms in (4B-4): from the outline inward, with a wide scatter so the face fills evenly and grainily.
         // The features have no rank of their own: landing them last left eye, nose and mouth holes in the half-formed face.
         rank[k] = Math.min(1, 0.65 * inner + 0.35 * rand());
+        formRank[k] = Math.min(1, wInner * inner + wFeature * raw[i * 4 + 3] + wScatter * formRand());
     }
-    // Formation (4B-4). The first `travellers` points of the shuffled order are travellers (an even subset). Each lands at a time set by
-    // its rank. Every other point takes the nearest traveller as its parent and is born where the parent lands, when it lands.
+    // Formation (4B-4; 4C: every point is a traveller, FORMATION.travellerShare = 1). The first `travellers` points of the shuffled order
+    // are travellers (an even subset). Each lands at a time set by its formation rank. Every other point (none in 4C) takes the nearest
+    // traveller as its parent and is born where the parent lands, when it lands.
     const travellers = Math.max(1, Math.round(n * FORMATION.travellerShare));
     const form = new Float32Array(n * 4); // parent u, parent v, birth (s), drift duration (s; 0 = traveller)
     const [l0, l1] = FORMATION.land;
-    const landAt = (k: number) => l0 + (l1 - l0) * rank[k];
+    const landAt = (k: number) => l0 + (l1 - l0) * formRank[k];
     const cell = 0.012;
     const grid = new Map<number, number[]>();
     const key = (gx: number, gy: number) => gy * 4096 + gx;
