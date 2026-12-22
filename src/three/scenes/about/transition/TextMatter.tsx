@@ -179,14 +179,23 @@ function maskHero(t: number, box: { x0: number; x1: number } | null) {
     }
 }
 
+/** 4C perf: the text matter's material options, shared with the program warm-up (prepare/programs.ts). */
+export const TEXT_MATTER_MATERIAL: THREE.ShaderMaterialParameters = {
+    vertexShader: VERTEX,
+    fragmentShader: FRAGMENT,
+    transparent: true,
+    depthWrite: false,
+    depthTest: false,
+    blending: THREE.AdditiveBlending,
+};
+
 export function TextMatter() {
     const quality = useAboutQuality();
     const gl = useThree((s) => s.gl);
     const material = useMemo(
         () =>
             new THREE.ShaderMaterial({
-                vertexShader: VERTEX,
-                fragmentShader: FRAGMENT,
+                ...TEXT_MATTER_MATERIAL,
                 uniforms: {
                     uT: { value: 0 },
                     uWindow: { value: new THREE.Vector4(0, 0, 1376, 768) },
@@ -206,10 +215,6 @@ export function TextMatter() {
                     uEmber: { value: new THREE.Vector3(...TEXT_MATTER.ember) },
                     uViolet: { value: new THREE.Vector3(...TEXT_MATTER.violet) },
                 },
-                transparent: true,
-                depthWrite: false,
-                depthTest: false,
-                blending: THREE.AdditiveBlending,
             }),
         [quality],
     );
