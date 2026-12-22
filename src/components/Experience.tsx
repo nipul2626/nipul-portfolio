@@ -10,6 +10,7 @@ import { useExperience } from "@/state/experience";
 import { useEnvironment } from "@/state/useEnvironment";
 import { AboutPanel } from "@/ui/about/AboutPanel";
 import { ArrivalHero } from "@/ui/ArrivalHero";
+import { TransitionSkip } from "@/ui/about/TransitionSkip";
 import { BootScreen } from "@/ui/BootScreen";
 import { Notice } from "@/ui/Notice";
 import { SoundToggle } from "@/ui/SoundToggle";
@@ -60,6 +61,7 @@ export function Experience({ hasResume }: { hasResume: boolean }) {
                 <p className="sr-only" aria-live="polite">{chapterById[chapter].label}</p>
             </main>
             <SoundToggle />
+            <TransitionSkip />
             <Notice />
             <BootScreen />
             {process.env.NODE_ENV !== "production" && <DevTools />}
