@@ -98,7 +98,7 @@ export const PLANET_RATE = {
         [1.1, 1.2],
         [2.3, 0.6],
     ],
-    settled: 0.6,
+    settled: 0.012566370614359172,
 } as const;
 
 /** Assets that only About loads, through its own LoadingManager (never the boot screen's measurement). */
