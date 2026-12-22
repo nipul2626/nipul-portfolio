@@ -154,8 +154,9 @@ export const PLANET_RATE = {
 export const ABOUT_ASSET_BASE = "/assets/about";
 
 /**
- * Until About opens (milestone 4B-6), it can be reached only in development builds or a build made with NEXT_PUBLIC_ARRIVAL_REVIEW=1,
- * with ?aboutPreview=1 in the address. Normal visitors keep the "not open yet" notice.
+ * ?aboutPreview=1 in development builds or a build made with NEXT_PUBLIC_ARRIVAL_REVIEW=1. Before About opened it was the only way in;
+ * since 4C-3 About is in READY_CHAPTERS (config/chapters.ts) and open to every visitor, and this switch only enables the development aids
+ * that ask for it (?aboutCollapse=1, ?aboutPerf=1).
  */
 export function aboutPreview(): boolean {
     if (typeof window === "undefined") return false;
