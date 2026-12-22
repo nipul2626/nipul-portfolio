@@ -2,6 +2,7 @@ import type { Metadata, Viewport } from "next";
 import "@fontsource-variable/archivo/wdth.css";
 import "@fontsource-variable/montserrat";
 import "./globals.css";
+import "./about.cses";
 
 export const metadata: Metadata = {
   title: "Nipul Rathod | Beyond the Code",
