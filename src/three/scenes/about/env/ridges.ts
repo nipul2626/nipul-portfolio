@@ -2,6 +2,7 @@ import * as THREE from "three";
 import { DISSOLVE_GLSL, SURFACE_EDGE_GLSL } from "../collapse/dissolve";
 import { ENVIRONMENT, RIDGES } from "@/config/about";
 import { PXU, designToWorld } from "@/config/arrival";
+import { prepared } from "../prepare/cache";
 
 /** Seeded 2D value noise (smooth), 0..1. */
 function makeNoise(seed: number) {
@@ -483,3 +484,16 @@ void main(){
   gl_FragColor=vec4(col*uOpacity, uOpacity);
 }
 `;
+
+/**
+ * 4C perf: the three ridge strips for a tier, built once per session (and again only if the tier changes) instead of on every mount of
+ * About. The same ridgeGeometry calls, in the same order, so the terrain is identical.
+ */
+export function preparedRidges(tier: Tier): THREE.BufferGeometry[] {
+    return prepared(
+        "ridges",
+        tier,
+        () => RIDGES.strips.map((_, i) => ridgeGeometry(i, tier)),
+        (list) => list.forEach((g) => g.dispose()),
+    );
+}
