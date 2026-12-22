@@ -7,6 +7,7 @@ import { holdChapter, releaseChapter } from "@/three/chapterGroups";
 import { SceneBoundary } from "@/three/SceneBoundary";
 import { AboutClock } from "./clock";
 import { AboutFraming } from "./framing";
+import { AboutCursor } from "./cursor";
 import { PortraitField } from "./portrait/PortraitField";
 import { Nebula } from "./nebula/Nebula";
 import { AboutPlanet } from "./env/AboutPlanet";
@@ -64,6 +65,7 @@ export default function AboutScene() {
         <group name="about">
             <AboutClock />
             <AboutFraming />
+            <AboutCursor />
             <Storyboard />
             <Sky />
             <Layer name="planet">
