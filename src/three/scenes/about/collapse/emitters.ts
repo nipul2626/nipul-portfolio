@@ -299,6 +299,12 @@ export function ridgeEmitter(
     });
     const material = emitterMaterial(RIDGE_VERT, {
         tDiff: groundUniforms.tDiff,
+        tNor: groundUniforms.tNor,
+        tArm: groundUniforms.tArm,
+        tTerr: groundUniforms.tTerr,
+        uTerrRect: groundUniforms.uTerrRect,
+        uTerrSize: groundUniforms.uTerrSize,
+        uTerrK: groundUniforms.uTerrK,
         uTexScale: groundUniforms.uTexScale,
         uTime: groundUniforms.uTime,
         uHaze: { value: 0.3 },
@@ -347,6 +353,12 @@ export function rockEmitter(rocks: { mesh: THREE.Mesh; hero: boolean }[], ground
     while (mats.length < 4) mats.push(new THREE.Matrix4());
     const material = emitterMaterial(ROCK_VERT, {
         tDiff: groundUniforms.tDiff,
+        tNor: groundUniforms.tNor,
+        tArm: groundUniforms.tArm,
+        tTerr: groundUniforms.tTerr,
+        uTerrRect: groundUniforms.uTerrRect,
+        uTerrSize: groundUniforms.uTerrSize,
+        uTerrK: groundUniforms.uTerrK,
         uTexScale: groundUniforms.uTexScale,
         uTime: groundUniforms.uTime,
         uHaze: { value: 0.05 },
