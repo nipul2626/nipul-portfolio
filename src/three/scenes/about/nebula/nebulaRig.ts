@@ -1,6 +1,6 @@
 import * as THREE from "three";
 import { ENVIRONMENT } from "@/config/about";
-import { FLOW_TARGETS, GUIDES, GUIDE_SAMPLES, guideTextures, noiseLattice } from "./nebulaGuides";
+import { FLOW_TARGETS, GUIDES, GUIDE_SAMPLES, KNOTS, guideTextures, noiseLattice } from "./nebulaGuides";
 import {
     BAKE_FRAGMENT,
     CLOUD_FRAGMENT,
@@ -9,8 +9,10 @@ import {
     EMBER_VERTEX,
     FULL_VERTEX,
     GLOW_FRAGMENT,
-    RIBBON_FRAGMENT,
-    RIBBON_VERTEX,
+    KNOT_FRAGMENT,
+    KNOT_VERTEX,
+    STRAND_FRAGMENT,
+    STRAND_VERTEX,
     UP_FRAGMENT,
 } from "./nebulaShaders";
 
@@ -41,36 +43,89 @@ const target = (w: number, h: number, type: THREE.TextureDataType = THREE.HalfFl
 };
 
 /**
- * Ribbons: 64 segments each, two vertices per segment, laid along a share of one guide. Most are fine filaments; one in five is a thick,
- * soft ribbon (4B-R2).
+ * Strands (refinement 2, after Arrival's strand list): per guide, by its weight in the near layer, fine strands spread across its width in
+ * bundles (80%), some wider ones (20%), and branches that peel away from the bundle and taper off; plus a few short spokes at every knot.
+ * Most fine strands live for 6 to 18 s at a time and come back elsewhere. `count` is the number of guide strands.
  */
-function ribbonGeometry(count: number, segments: number, rand: () => number) {
-    const verts = count * (segments + 1) * 2;
-    const rib = new Float32Array(verts * 4);
-    const seg = new Float32Array(verts * 4);
-    const index: number[] = [];
-    // Guides get ribbons by their weight in the picture's near layer (bright fire more, dim clouds none).
-    const weights = GUIDES.map((g) => (g.group === "rightCloud" ? 0 : g.gain * g.near * (g.group === "leftFire" ? 1.3 : 1)));
+function strandGeometry(count: number, segments: number, rand: () => number) {
+    type Strand = [number, number, number, number, number, number, number, number, number, number];
+    const list: Strand[] = []; // guide, s0, s1, lat, seed, width, mode, bright, period, duty
+    const weights = GUIDES.map((g) => g.gain * g.near * (g.strands ?? 1));
     const total = weights.reduce((a, b) => a + b, 0);
-    let v = 0;
-    for (let r = 0; r < count; r++) {
+    const pickGuide = () => {
         let pick = rand() * total;
         let k = 0;
         while (k < weights.length - 1 && pick > weights[k]) pick -= weights[k++];
-        const len = 0.25 + rand() * 0.55;
-        const s0 = rand() * (1 - len);
-        const across = (rand() * 2 - 1) * 0.9;
-        const seed = rand();
-        const width = rand() < 0.2 ? 6 + rand() * 7 : 0.9 + rand() * 3.2;
+        return k;
+    };
+    const branches = Math.round(count * 0.12);
+    for (let i = 0; i < count - branches; i++) {
+        const k = pickGuide();
+        const g = GUIDES[k];
+        const hw = Math.min((g.width[0] + g.width[1]) / 2, 45);
+        const med = rand() < 0.2;
+        let s0: number;
+        let s1: number;
+        const r = rand();
+        if (med) {
+            if (r < 0.5) [s0, s1] = [rand() * 0.1, 0.8 + rand() * 0.2];
+            else {
+                s0 = rand() * 0.45;
+                s1 = s0 + 0.35 + rand() * 0.35;
+            }
+        } else if (r < 0.3) [s0, s1] = [rand() * 0.15, 0.7 + rand() * 0.3];
+        else {
+            s0 = rand() * 0.6;
+            s1 = s0 + 0.15 + rand() * 0.4;
+        }
+        s1 = Math.min(1, s1);
+        const mr = rand();
+        const mode = mr < 0.4 ? 0 : mr < 0.65 ? 1 : mr < 0.9 ? 2 : 3;
+        const width = med ? 1.4 + rand() * 1.8 : 0.6 + rand() * 1.0;
+        const bright = (med ? 0.45 + rand() * 0.45 : 0.22 + rand() * 0.42) * (0.85 + 0.3 * rand());
+        const lat = (rand() * 2 - 1) * hw * (med ? 0.8 : 1.25) + (rand() < 0.5 ? 1 : -1) * 2;
+        const period = !med || rand() < 0.3 ? 6 + rand() * 12 : 0;
+        list.push([k, s0, s1, lat, rand() * 100 + 1, width, mode, bright, period, 0.62 + rand() * 0.3]);
+    }
+    for (let i = 0; i < branches; i++) {
+        const k = pickGuide();
+        const g = GUIDES[k];
+        const hw = Math.min((g.width[0] + g.width[1]) / 2, 45);
+        const s0 = rand() * 0.72;
+        const s1 = Math.min(1, s0 + 0.14 + rand() * 0.26);
+        const sg = rand() < 0.5 ? -1 : 1;
+        const mm = rand();
+        const mode = mm < 0.42 ? 1 : mm < 0.8 ? 2 : 0;
+        const lat = sg * hw * (mode === 0 ? 0.7 + rand() * 0.9 : 1.0 + rand() * 1.4);
+        list.push([k, s0, s1, lat, rand() * 100 + 1, 0.6 + rand() * 0.7, mode, 0.3 + rand() * 0.4, 7 + rand() * 12, 0.7 + rand() * 0.25]);
+    }
+    KNOTS.forEach((kn, j) => {
+        const n = 6 + Math.floor(rand() * 4);
+        for (let i = 0; i < n; i++) {
+            const ang = (i / n) * Math.PI * 2 + (rand() - 0.5) * 0.5;
+            list.push([-1 - j, ang, (rand() - 0.5) * 0.9, 0.8 + 2.0 * Math.pow(rand(), 0.8), rand() * 100 + 1, 0.8 + rand() * 1.0, 3, (0.7 + rand() * 0.5) * kn[3], 6 + rand() * 8, 0.8]);
+        }
+    });
+
+    const verts = list.length * (segments + 1) * 2;
+    const rib = new Float32Array(verts * 4);
+    const seg = new Float32Array(verts * 4);
+    const mod = new Float32Array(verts * 4);
+    const index = new Uint32Array(list.length * segments * 6);
+    let v = 0;
+    let q = 0;
+    for (const [k, s0, s1, lat, seed, width, mode, bright, period, duty] of list) {
         for (let i = 0; i <= segments; i++) {
             for (const side of [-1, 1]) {
-                rib.set([k, s0, s0 + len, across], v * 4);
+                rib.set([k, s0, s1, lat], v * 4);
                 seg.set([i / segments, side, seed, width], v * 4);
+                mod.set([mode, bright, period, duty], v * 4);
                 v++;
             }
             if (i < segments) {
                 const a = v - 2;
-                index.push(a, a + 1, a + 2, a + 1, a + 3, a + 2);
+                index.set([a, a + 1, a + 2, a + 1, a + 3, a + 2], q);
+                q += 6;
             }
         }
     }
@@ -79,14 +134,28 @@ function ribbonGeometry(count: number, segments: number, rand: () => number) {
     g.setAttribute("position", new THREE.BufferAttribute(new Float32Array(verts * 3), 3));
     g.setAttribute("aRib", new THREE.BufferAttribute(rib, 4));
     g.setAttribute("aSeg", new THREE.BufferAttribute(seg, 4));
-    g.setIndex(index);
+    g.setAttribute("aMode", new THREE.BufferAttribute(mod, 4));
+    g.setIndex(new THREE.BufferAttribute(index, 1));
+    g.boundingSphere = new THREE.Sphere(new THREE.Vector3(), 1e6);
+    return g;
+}
+
+/** The knots' glows: one instanced quad each. */
+function knotGeometry() {
+    const base = new THREE.PlaneGeometry(2, 2);
+    const g = new THREE.InstancedBufferGeometry();
+    g.index = base.index;
+    g.setAttribute("position", base.getAttribute("position"));
+    g.setAttribute("iK", new THREE.InstancedBufferAttribute(new Float32Array(KNOTS.flatMap((k) => [k[0], k[1], k[2], k[3]])), 4));
+    g.setAttribute("iH", new THREE.InstancedBufferAttribute(new Float32Array(KNOTS.flatMap((k, i) => [k[4], i * 7.3])), 2));
+    g.instanceCount = KNOTS.length;
     g.boundingSphere = new THREE.Sphere(new THREE.Vector3(), 1e6);
     return g;
 }
 
 function emberGeometry(count: number, rand: () => number) {
     const e = new Float32Array(count * 4);
-    const weights = GUIDES.map((g) => g.gain * Math.max(g.near, 0.3) * (g.group === "rightCloud" ? 0.15 : 1) * (0.4 + g.knots));
+    const weights = GUIDES.map((g) => g.gain * Math.max(g.near, 0.3) * (g.group === "rightCloud" || g.group === "upperCloud" ? 0.15 : 1) * (0.4 + g.knots));
     const total = weights.reduce((a, b) => a + b, 0);
     for (let i = 0; i < count; i++) {
         let pick = rand() * total;
@@ -111,7 +180,7 @@ export interface PortraitLight {
 
 /**
  * The nebula's offscreen work: the one-off flow bake, the two cloud layers (alternating, 15 times a second), and every frame the light
- * target (filaments, embers, portrait glow) with its down-up bloom. Shown by Nebula.tsx on quads at the layers' depths.
+ * target (strands, knots, embers, portrait glow) with its down-up bloom. Shown by Nebula.tsx on quads at the layers' depths.
  */
 export class NebulaRig {
     readonly noise = noiseLattice();
@@ -124,8 +193,9 @@ export class NebulaRig {
     readonly ups: THREE.WebGLRenderTarget[] = [];
     /** The design rectangle the screen-sized targets currently cover. */
     readonly rect = new THREE.Vector4();
-    /** Texels per design px of the screen-sized targets. */
+    /** Texels per design px of the cloud targets, and (refinement 2: finer, so the strands stay crisp) of the light target. */
     texPx = 1;
+    lightPx = 1;
     private baked = false;
     private cloudTick = 0;
     private cloudAcc = 1;
@@ -135,7 +205,8 @@ export class NebulaRig {
     private readonly lightScene = new THREE.Scene();
     readonly bake: THREE.ShaderMaterial;
     readonly cloud: THREE.ShaderMaterial;
-    readonly ribbons: THREE.Mesh;
+    readonly strands: THREE.Mesh;
+    readonly knots: THREE.Mesh;
     readonly embers: THREE.Points;
     readonly glow: THREE.Mesh;
     private readonly down: THREE.ShaderMaterial;
@@ -183,12 +254,38 @@ export class NebulaRig {
         this.scene.add(this.quad);
 
         const additive = { transparent: true, blending: THREE.AdditiveBlending, depthTest: false, depthWrite: false } as const;
-        this.ribbons = new THREE.Mesh(
-            ribbonGeometry(ENVIRONMENT.ribbons[tier], ENVIRONMENT.ribbonSegments, rand),
+        const S = ENVIRONMENT.strands;
+        // Every knot sends a pulse out through the strands around it every 3.5 to 7 s (its own period and phase).
+        const knotU = KNOTS.map(([x, y, , , h]) => new THREE.Vector4(x, y, 0, h));
+        KNOTS.forEach(([, , r], i) => (knotU[i].z = r));
+        const knotP = KNOTS.map(([, , r, b]) => new THREE.Vector4(3.5 + rand() * 3.5, rand(), 110 + r * 3 * b, 0));
+        this.strands = new THREE.Mesh(
+            strandGeometry(S.count[tier], S.segments, rand),
             new THREE.ShaderMaterial({
-                vertexShader: RIBBON_VERTEX,
-                fragmentShader: RIBBON_FRAGMENT,
-                uniforms: { ...this.guideUniforms, uRect: { value: this.rect }, uTime: { value: 0 }, uGain: { value: 0.3 } },
+                vertexShader: STRAND_VERTEX,
+                fragmentShader: STRAND_FRAGMENT,
+                uniforms: {
+                    ...this.guideUniforms,
+                    uNoise: { value: this.noise },
+                    uRect: { value: this.rect },
+                    uTime: { value: 0 },
+                    uMinW: { value: 2 },
+                    uKnot: { value: knotU },
+                    uKnotP: { value: knotP },
+                    uGain: { value: S.gain },
+                    uProfK: { value: 2.2 },
+                    uPulseK: { value: S.pulse },
+                    uHeatK: { value: S.heat },
+                },
+                ...additive,
+            }),
+        );
+        this.knots = new THREE.Mesh(
+            knotGeometry(),
+            new THREE.ShaderMaterial({
+                vertexShader: KNOT_VERTEX,
+                fragmentShader: KNOT_FRAGMENT,
+                uniforms: { uNoise: { value: this.noise }, uRect: { value: this.rect }, uTime: { value: 0 }, uGain: { value: S.knotGain } },
                 ...additive,
             }),
         );
@@ -217,7 +314,7 @@ export class NebulaRig {
                 ...additive,
             }),
         );
-        for (const o of [this.ribbons, this.embers, this.glow]) {
+        for (const o of [this.strands, this.knots, this.embers, this.glow]) {
             o.frustumCulled = false;
             this.lightScene.add(o);
         }
@@ -243,20 +340,23 @@ export class NebulaRig {
         }
     }
 
-    /** Sizes the screen-sized targets (only when the canvas size changes) and the flow bake (once). */
-    resize(width: number, height: number, bakeTexPx: number) {
+    /** Sizes the screen-sized targets (only when the canvas size changes) and the flow bake (once): clouds at w x h, the light target at lw x lh. */
+    resize(width: number, height: number, lightW: number, lightH: number, bakeTexPx: number) {
         if (this.far.width !== width || this.far.height !== height) {
-            for (const rt of [this.far, this.near, this.light]) rt.setSize(width, height);
-            let w = width;
-            let h = height;
+            for (const rt of [this.far, this.near]) rt.setSize(width, height);
+            this.cloudAcc = 1; // redraw both cloud layers now
+            this.cloudTick = 0;
+        }
+        if (this.light.width !== lightW || this.light.height !== lightH) {
+            this.light.setSize(lightW, lightH);
+            let w = lightW;
+            let h = lightH;
             for (let i = 0; i < this.levels.length; i++) {
                 w = Math.max(1, w >> 1);
                 h = Math.max(1, h >> 1);
                 this.levels[i].setSize(w, h);
                 this.ups[i].setSize(w, h);
             }
-            this.cloudAcc = 1; // redraw both cloud layers now
-            this.cloudTick = 0;
         }
         if (!this.baked) {
             const a = ENVIRONMENT.area;
@@ -307,11 +407,15 @@ export class NebulaRig {
             this.cloudLayer(gl, this.cloudTick++ & 1);
         }
 
-        // Light target: filaments, embers and the portrait's glow, every frame.
-        (this.ribbons.material as THREE.ShaderMaterial).uniforms.uTime.value = time;
+        // Light target: strands, knots, embers and the portrait's glow, every frame.
+        const su = (this.strands.material as THREE.ShaderMaterial).uniforms;
+        su.uTime.value = time;
+        // the finest strands are at least 1.3 texels wide (thinner ones are widened and dimmed to match, so they never shimmer)
+        su.uMinW.value = 1.3 / Math.max(this.lightPx, 1e-3);
+        (this.knots.material as THREE.ShaderMaterial).uniforms.uTime.value = time;
         const em = (this.embers.material as THREE.ShaderMaterial).uniforms;
         em.uTime.value = time;
-        em.uTexPx.value = this.texPx;
+        em.uTexPx.value = this.lightPx;
         (this.glow.material as THREE.ShaderMaterial).uniforms.uGain.value = opts.glow;
         gl.setRenderTarget(this.light);
         gl.setClearColor(0x000000, 0);
@@ -351,7 +455,7 @@ export class NebulaRig {
         this.guides.path.dispose();
         this.guides.look.dispose();
         for (const m of [this.bake, this.cloud, this.down, this.up]) m.dispose();
-        for (const o of [this.ribbons, this.embers, this.glow]) {
+        for (const o of [this.strands, this.knots, this.embers, this.glow]) {
             o.geometry.dispose();
             (o.material as THREE.Material).dispose();
         }
