@@ -13,6 +13,8 @@ import { buildPortraitPoints, readPixels } from "./portraitPoints";
 import { story } from "../transition/Storyboard";
 import { collapseUniforms, particleUniforms, windowOf } from "../collapse/dissolve";
 import { BODY_FRAGMENT, BODY_VERTEX, MATTER_FRAGMENT, MATTER_VERTEX, PORTRAIT_FRAGMENT, PORTRAIT_VERTEX } from "./portraitShaders";
+import { useAboutQuality } from "../quality";
+import { phoneStory } from "../phoneStory";
 
 /** The hero title's block in design px (its matter is part of what forms the portrait); the configured block if it is not in the page. */
 function heroBlock(canvas: HTMLCanvasElement, out: THREE.Vector4) {
@@ -45,7 +47,7 @@ export const portraitCollapse = { material: null as THREE.ShaderMaterial | null,
  */
 export function PortraitField() {
     const [colour, data] = useLoader(THREE.TextureLoader, [PORTRAIT.colour, PORTRAIT.data], viaAboutManager);
-    const quality = useExperience((s) => s.quality);
+    const quality = useAboutQuality();
     const gl = useThree((s) => s.gl);
     const tilt = useRef<THREE.Group>(null);
 
@@ -189,7 +191,7 @@ export function PortraitField() {
     useFrame((state, delta) => {
         uniforms.uTime.value = aboutMotion.t;
         uniforms.uFormT.value = portraitState.formT;
-        uniforms.uFormFade.value = portraitState.fade;
+        uniforms.uFormFade.value = portraitState.fade * phoneStory.dim;
         // The matter flies only while the portrait forms (or unforms), from Arrival's copies when they exist.
         const flying = portraitState.formT < FORMATION.land[1] + 0.05;
         matterRef.current && (matterRef.current.visible = flying);
