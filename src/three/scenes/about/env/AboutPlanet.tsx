@@ -123,6 +123,26 @@ void main(){
 `;
 
 /**
+ * 4C perf: the planet's two material options: its picture (Arrival's planet shader, drawn into a target) and the quad that shows it.
+ * Shared with the program warm-up (prepare/programs.ts), so the programs compiled ahead of the transition are exactly the ones drawn here.
+ */
+export const PLANET_MATERIALS: Record<"picture" | "show", THREE.ShaderMaterialParameters> = {
+    picture: { vertexShader: PLANET_VERT, fragmentShader: PLANET_FRAG, depthTest: false, depthWrite: false, toneMapped: false },
+    show: {
+        vertexShader: SHOW_VERTEX,
+        fragmentShader: SHOW_FRAGMENT,
+        transparent: true,
+        premultipliedAlpha: true,
+        blending: THREE.CustomBlending,
+        blendSrc: THREE.OneFactor,
+        blendDst: THREE.OneMinusSrcAlphaFactor,
+        depthWrite: false,
+        depthTest: true,
+        toneMapped: false,
+    },
+};
+
+/**
  * Arrival's own planet in About (blueprint section 5): drawn with Arrival's planet.glsl, PLANET_UNIFORMS and the very textures Arrival
  * loaded (same URLs and order, so the same cached objects; never changed or freed here), every frame, only over the part of the globe
  * that is on screen, at half resolution, then shown at About's place. Turning follows About's own absolute rate curve; Arrival's planet
@@ -155,11 +175,7 @@ export function AboutPlanet() {
         const U = PLANET_UNIFORMS;
         const rest = new THREE.Matrix3().fromArray(PLANET_REST_MATRIX as unknown as number[]);
         const material = new THREE.ShaderMaterial({
-            vertexShader: PLANET_VERT,
-            fragmentShader: PLANET_FRAG,
-            depthTest: false,
-            depthWrite: false,
-            toneMapped: false,
+            ...PLANET_MATERIALS.picture,
             uniforms: {
                 uDay: { value: day },
                 uNight: { value: night },
@@ -211,8 +227,7 @@ export function AboutPlanet() {
         });
         target.texture.colorSpace = THREE.NoColorSpace;
         const show = new THREE.ShaderMaterial({
-            vertexShader: SHOW_VERTEX,
-            fragmentShader: SHOW_FRAGMENT,
+            ...PLANET_MATERIALS.show,
             uniforms: {
                 uTex: { value: target.texture },
                 uUvMax: { value: new THREE.Vector2(1, 1) },
@@ -229,14 +244,6 @@ export function AboutPlanet() {
                 uWin: { value: windowOf("planet") },
                 ...collapseUniforms,
             },
-            transparent: true,
-            premultipliedAlpha: true,
-            blending: THREE.CustomBlending,
-            blendSrc: THREE.OneFactor,
-            blendDst: THREE.OneMinusSrcAlphaFactor,
-            depthWrite: false,
-            depthTest: true,
-            toneMapped: false,
         });
         return { material, scene, geometry, target, show, camera: new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1) };
     }, [textures, gl]);
