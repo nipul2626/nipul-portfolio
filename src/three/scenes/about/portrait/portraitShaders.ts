@@ -4,6 +4,7 @@
  * (no tone mapping), so the portrait sits in the same colour world as the rest of the scene.
  */
 import { DISSOLVE_GLSL, PARTICLE_GLSL } from "../collapse/dissolve";
+import { REPEL_WIDTH } from "./repel";
 
 /** Shared by the base, sparkle and (4B-5) collapse passes, so every pass places a point identically. */
 export const PORTRAIT_PLACE_GLSL = /* glsl */ `
@@ -68,6 +69,11 @@ uniform float uPx;         // device px per design px on screen
 uniform float uSparkle;    // 1 for the additive sparkle population
 uniform float uFormFade;   // reduced motion: the whole portrait cross-fades instead of forming
 uniform vec2 uWin;         // 4B-5: the portrait's collapse window
+// 4B-R1: the cursor's repulsion (portrait/repel.ts): this point's offset from its reference, design px (z toward the camera).
+uniform highp sampler2D uRepel;
+uniform float uRepelOn;    // 0 while every point rests at its reference: the offset is then not read at all
+uniform int uRepelBase;    // this layer's first texel (the sparkle layer follows the base layer)
+uniform vec3 uRepelLook;   // depth scale, dimming as a point is pushed back, glow as it is pushed aside
 ${PARTICLE_GLSL}
 varying vec3 vColour;
 varying float vAlpha;
@@ -89,6 +95,13 @@ void main() {
   vec3 m = portraitMotion(p, inner, feature, aSeed);
   p += m.xy;
   float d = uDepth - mix(texture2D(uData, from).g, depth, max(fs, 0.0)) * uRelief;
+  vec3 rep = vec3(0.0);
+  if (uRepelOn > 0.5) {
+    int id = gl_VertexID + uRepelBase;
+    rep = texelFetch(uRepel, ivec2(id % ${REPEL_WIDTH}, id / ${REPEL_WIDTH}), 0).xyz;
+    p += rep.xy;
+    d -= rep.z * uRepelLook.x * uPxu * uDepth;
+  }
   vec3 world = designToWorld(p, d);
   gl_Position = projectionMatrix * modelViewMatrix * vec4(world, 1.0);
 
@@ -103,6 +116,11 @@ void main() {
   vec3 c = mix(texture2D(uColour, from).rgb, texture2D(uColour, aUv).rgb, max(fs, 0.0));
   c *= 0.86 + 0.3 * key * vec3(1.0, 0.8, 0.55);
   c += vec3(0.62, 0.22, 0.85) * rim * 0.42;
+  if (uRepelOn > 0.5) {
+    // Pushed back into depth it dims a little; pushed aside it catches a little warm light (nothing changes at rest).
+    c *= 1.0 - uRepelLook.y * clamp(-rep.z / 30.0, 0.0, 1.0);
+    c += vec3(1.0, 0.62, 0.36) * uRepelLook.z * smoothstep(3.0, 30.0, length(rep.xy));
+  }
   vColour = c;
   vFeature = feature;
 
