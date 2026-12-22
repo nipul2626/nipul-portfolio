@@ -2,6 +2,7 @@ import * as THREE from "three";
 import { ABOUT_PLANET } from "@/config/about";
 import { ASTRONAUT } from "@/config/arrival";
 import { fxBus } from "@/three/scenes/arrival/effects/fxBus";
+import { FIELD_GLSL } from "./fields";
 
 /**
  * 4B-4: copies of Arrival's picture for the storyboard, taken the way the opening takes them (opening/world.ts), so Arrival itself is never
@@ -67,6 +68,9 @@ float astronautRegion(vec2 q) {
 float standing(vec2 q) { vec3 d = abs(plain(q) - back(q)); return smoothstep(0.012, 0.06, max(d.r, max(d.g, d.b))); }
 float terrainAlpha(vec2 q) { return max(terrainSolid(q), terrainRegion(q) * standing(q)) * (1.0 - astronautRegion(q)); }
 float astronautAlpha(vec2 q) { return astronautRegion(q) * standing(q); }
+// 4C: Arrival's nebula light at q (what the effects add), and its brightness.
+vec3 nebLight(vec2 q) { return max(full(q) - plain(q), 0.0) * insideSoft(capUv(q)) * (1.0 - astronautRegion(q)); }
+float lumOf(vec3 c) { return dot(c, vec3(0.3, 0.5, 0.2)); }
 `;
 
 /**
@@ -90,14 +94,17 @@ void main() {
 
 /**
  * In front (renderOrder 6, over About's ridges, under the portrait): the terrain sinking and warming, the astronaut drifting up out of
- * focus, and the nebula's light turning about the face (added).
+ * focus, and (4C) the nebula's light, added: first streaming along its own filaments with pulses running through it, then breaking into
+ * matter place by place (arrivalBreak), each place flaring and turning to grain just before it goes.
  */
 const FRONT_FRAG = /* glsl */ `
 ${COPY_COMMON}
+${FIELD_GLSL}
 uniform vec4 uTerrain;    // zoom, sink (design px), warmth 0..1, alpha
 uniform vec4 uAstronaut;  // zoom, rise (design px), blur radius (design px), alpha
-uniform vec4 uNebula;     // zoom, turn (rad), unused, alpha
-uniform vec2 uFace;       // the turn's centre (design px)
+uniform vec4 uNebula;     // zoom, stream travel (design px), pulse gain, alpha
+uniform vec4 uBreak;      // transition time (s; < -90: nothing breaks), flare length (s), flare gain, stream length (design px)
+uniform vec2 uFace;       // the flow's centre (design px)
 uniform vec2 uRest;       // the backdrop's zoom and alpha: what stands in front of Arrival's globe (the rocks) comes forward with it
 const vec2 TAPS[8] = vec2[8](vec2(1.0, 0.0), vec2(0.707, 0.707), vec2(0.0, 1.0), vec2(-0.707, 0.707),
                              vec2(-1.0, 0.0), vec2(-0.707, -0.707), vec2(0.0, -1.0), vec2(0.707, -0.707));
@@ -144,14 +151,39 @@ void main() {
     col.rgb += max(full(q0) - plain(q0), 0.0) * astronautRegion(q0) * inside(capUv(q0)) * uAstronaut.w;
   }
 
-  // The nebula's light (full - plain), turned about the face, more near it, and added.
+  // The nebula's light (full - plain), added: it streams along its filaments and breaks into matter (4C).
   if (uNebula.w > 0.001) {
     vec2 face = toCap(uFace);
-    vec2 r = d - face;
-    float k = uNebula.y * (0.35 + 0.65 * exp(-length(r) / 520.0));
-    float c = cos(k), s = sin(k);
-    vec2 q = zoomed(face + vec2(c * r.x - s * r.y, s * r.x + c * r.y), uNebula.x);
-    vec3 l = max(full(q) - plain(q), 0.0) * insideSoft(capUv(q)) * (1.0 - astronautRegion(q));
+    vec2 q = zoomed(d, uNebula.x);
+    vec3 l = nebLight(q);
+    if (uNebula.y > 0.0) {
+      // The filament's direction here: across the light's gradient, turned to run with the flow about the face (so both sides of a
+      // filament stream the same way); where the light is flat, the flow itself.
+      float e = 3.0;
+      vec2 g = vec2(lumOf(nebLight(q + vec2(e, 0.0))) - lumOf(nebLight(q - vec2(e, 0.0))), lumOf(nebLight(q + vec2(0.0, e))) - lumOf(nebLight(q - vec2(0.0, e))));
+      vec2 around = normalize(vec2(-(q.y - face.y), q.x - face.x) + vec2(1e-3));
+      vec2 t = length(g) > 1e-5 ? normalize(vec2(-g.y, g.x)) : around;
+      t *= dot(t, around) < 0.0 ? -1.0 : 1.0;
+      t = normalize(mix(around, t, smoothstep(0.002, 0.03, length(g))));
+      // Two phases half a stream apart, each fading in and out, so the stream never jumps.
+      float L = uBreak.w;
+      float p1 = fract(uNebula.y / L), p2 = fract(uNebula.y / L + 0.5);
+      float w1 = 1.0 - abs(2.0 * p1 - 1.0);
+      l = nebLight(q - t * (p1 - 0.5) * L) * w1 + nebLight(q - t * (p2 - 0.5) * L) * (1.0 - w1);
+      // Pulses running along the filaments.
+      float s = dot(q, t) * 0.045 - uNebula.y * 0.16 + fNoise(q * 0.012) * 6.2831853;
+      l *= 1.0 + uNebula.z * pow(0.5 + 0.5 * sin(s), 10.0);
+    }
+    if (uBreak.x > -90.0) {
+      float tb = arrivalBreak(q);
+      float k = clamp((uBreak.x - (tb - uBreak.y)) / uBreak.y, 0.0, 1.0);   // 0 before its flare, 1 once it has gone
+      if (k > 0.0) {
+        float alive = 1.0 - smoothstep(0.55, 1.0, k);
+        float grain = step(fHash(floor(q * 0.8) + floor(uBreak.x * 15.0)), 1.15 - k);
+        float flare = sin(3.14159265 * min(k / 0.8, 1.0));
+        l = l * alive * mix(1.0, grain * 1.35, smoothstep(0.15, 0.7, k)) * (1.0 + uBreak.z * flare * vec3(1.0, 0.72, 0.5));
+      }
+    }
     col.rgb += l * uNebula.w;
   }
   gl_FragColor = col;
@@ -318,6 +350,7 @@ export function createArrivalCopies(): ArrivalCopies {
         uTerrain: { value: new THREE.Vector4(1, 0, 0, 1) },
         uAstronaut: { value: new THREE.Vector4(1, 0, 0, 1) },
         uNebula: { value: new THREE.Vector4(1, 0, 0, 1) },
+        uBreak: { value: new THREE.Vector4(-99, 0.45, 1, 28) },
         uFace: { value: new THREE.Vector2(387, 296) },
         uRest: { value: new THREE.Vector2(1, 1) },
     };
