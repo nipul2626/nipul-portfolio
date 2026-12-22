@@ -3,11 +3,11 @@
 import { lazy, Suspense, useEffect, useLayoutEffect, useMemo, useRef, type ReactNode } from "react";
 import { useFrame } from "@react-three/fiber";
 import * as THREE from "three";
-import { chapterById, DESIGN_ASPECT, type ChapterId } from "@/config/chapters";
-import { pointer, stats, transition, useExperience } from "@/state/experience";
+import { chapterById, DESIGN_ASPECT, isChapterReady, type ChapterId } from "@/config/chapters";
+import { holdChapterStart, pointer, releaseChapterStart, stats, transition, useExperience } from "@/state/experience";
 import { markSceneCommitted } from "@/state/loadProgress";
 import { CHAPTER_READY_WAIT, chapterGroups, chapterReady, isChapterInPlace } from "./chapterGroups";
-import { CHAPTER_SCENES } from "./chapterScenes";
+import { CHAPTER_PREPARE, CHAPTER_SCENES } from "./chapterScenes";
 import { SceneBoundary } from "./SceneBoundary";
 import { chaptersVisible, reportOpeningFailure } from "./scenes/opening/timeline";
 
@@ -96,6 +96,40 @@ function OpeningLayer() {
         </Suspense>
       </SceneBoundary>
   );
+}
+
+/**
+ * Phase 4C perf: the preparers of the chapters that can be reached (CHAPTER_PREPARE), mounted once the opening is done and kept for the
+ * session. Until a chapter's preparer has finished, a transition into it waits (state/experience.ts holdChapterStart). The hold is taken
+ * here, with the 3D view, so a page without WebGL never waits; if a preparer cannot load, the chapter is released and opens as before.
+ */
+function PrepareLayer() {
+  const intro = useExperience((s) => s.intro);
+  const ids = useMemo(() => (Object.keys(CHAPTER_PREPARE) as ChapterId[]).filter((id) => isChapterReady(id)), []);
+  useLayoutEffect(() => {
+    ids.forEach(holdChapterStart);
+    return () => ids.forEach(releaseChapterStart);
+  }, [ids]);
+  if (intro !== "done") return null;
+  return (
+      <>
+        {ids.map((id) => {
+          const Prepare = CHAPTER_PREPARE[id]!;
+          return (
+              <SceneBoundary key={id} fallback={<PrepareFailed id={id} />}>
+                <Suspense fallback={null}>
+                  <Prepare />
+                </Suspense>
+              </SceneBoundary>
+          );
+        })}
+      </>
+  );
+}
+
+function PrepareFailed({ id }: { id: ChapterId }) {
+  useEffect(() => releaseChapterStart(id), [id]);
+  return null;
 }
 
 /** The only code allowed to drive the camera, background and transitions. */
@@ -202,6 +236,7 @@ export function SceneDirector() {
           })}
         </group>
         <OpeningLayer />
+        <PrepareLayer />
         {/* Development-only calibration object (press D) to confirm rendering and camera moves. */}
         {debug && (
             <group>
