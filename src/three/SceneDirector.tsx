@@ -133,7 +133,10 @@ export function SceneDirector() {
       w.waited += Math.min(delta, TRANSITION_MAX_STEP);
       return;
     }
-    transition.elapsed += Math.min(delta, TRANSITION_MAX_STEP);
+    // Phase 4C: the step is hurried by a skip, and while a score plays the clock follows the audio (transition.follow).
+    const step = Math.min(delta, TRANSITION_MAX_STEP) * transition.rush;
+    const next = transition.follow ? transition.follow(transition.elapsed, step) : transition.elapsed + step;
+    transition.elapsed = Math.max(transition.elapsed, Math.min(transition.duration, next));
     const linear = transition.duration > 0 ? Math.min(1, transition.elapsed / transition.duration) : 1;
     transition.progress = easeInOut(linear);
     if (linear >= 1) {
