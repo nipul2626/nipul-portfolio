@@ -10,6 +10,7 @@ import { GUIDES, sampleGuide } from "../nebula/nebulaGuides";
 import { useAboutQuality } from "../quality";
 import { FIELD_GLSL } from "./fields";
 import { story } from "./Storyboard";
+import { prepared } from "../prepare/cache";
 
 /**
  * 4C: Arrival's nebula reorganising into About's. Each grain leaves the brightest of a few places of Arrival's nebula (its light in the
@@ -100,6 +101,14 @@ function mulberry32(seed: number) {
     };
 }
 
+/**
+ * 4C perf: the matter's destinations for a tier, built once per session (and again only if the tier changes) instead of on every mount
+ * of About. The same build from the same seed, so every grain keeps its destination.
+ */
+export function preparedNebulaMatter(tier: keyof typeof NEBULA_MATTER.count): THREE.BufferGeometry {
+    return prepared("nebula-matter", tier, () => destinations(NEBULA_MATTER.count[tier]), (g) => g.dispose());
+}
+
 /** Destinations on About's guides, weighted by how much each guide shows near the portrait. */
 function destinations(count: number) {
     const rand = mulberry32(0x4c);
@@ -138,15 +147,25 @@ function destinations(count: number) {
     return geometry;
 }
 
+/** 4C perf: the matter's material options, shared with the program warm-up (prepare/programs.ts). */
+export const NEBULA_MATTER_MATERIAL: THREE.ShaderMaterialParameters = {
+    vertexShader: VERTEX,
+    fragmentShader: FRAGMENT,
+    transparent: true,
+    depthWrite: false,
+    depthTest: false,
+    blending: THREE.AdditiveBlending,
+};
+
 export function NebulaMatter() {
     const quality = useAboutQuality();
     const gl = useThree((s) => s.gl);
-    const geometry = useMemo(() => destinations(NEBULA_MATTER.count[quality]), [quality]);
+    // 4C perf: built ahead of the transition and kept for the session (prepare/cache.ts), which frees it.
+    const geometry = useMemo(() => preparedNebulaMatter(quality), [quality]);
     const material = useMemo(
         () =>
             new THREE.ShaderMaterial({
-                vertexShader: VERTEX,
-                fragmentShader: FRAGMENT,
+                ...NEBULA_MATTER_MATERIAL,
                 uniforms: {
                     uT: { value: 99 },
                     uWindow: { value: new THREE.Vector4(0, 0, 1376, 768) },
@@ -162,14 +181,9 @@ export function NebulaMatter() {
                     uFlight: { value: new THREE.Vector3(NEBULA_MATTER.turns[0], NEBULA_MATTER.turns[1], NEBULA_MATTER.depth) },
                     uGain: { value: NEBULA_MATTER.gain },
                 },
-                transparent: true,
-                depthWrite: false,
-                depthTest: false,
-                blending: THREE.AdditiveBlending,
             }),
         [quality],
     );
-    useEffect(() => () => geometry.dispose(), [geometry]);
     useEffect(() => () => material.dispose(), [material]);
 
     const points = useRef<THREE.Points>(null);
