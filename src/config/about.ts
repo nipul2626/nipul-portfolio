@@ -257,6 +257,13 @@ export function aboutCollapse(): boolean {
 export const ABOUT_FRAMING = { focusX: 387, focusY: 452 } as const;
 
 /**
+ * 4B-6, the phone story: while About's content scrolls (phones and portrait screens), the portrait rises at `portraitRise` of the scroll
+ * speed for the first `riseUntil` screen heights and dims by up to `dim` over `dimUntil` screen heights; from `floorFrom` of the way down,
+ * the ridges rise by up to `floorRise` screen heights, as the content's floor.
+ */
+export const PHONE_STORY = { portraitRise: 0.35, riseUntil: 0.6, dim: 0.3, dimUntil: 0.45, floorFrom: 0.5, floorRise: 0.1 } as const;
+
+/**
  * 4B-3: About's environment (blueprint sections 4 and 5). Depths are distances from the camera in world units, as in Arrival; every
  * layer is placed in design pixels with designToWorld, so it lines up with the reference at 1376 x 768 and shows true parallax.
  * Counts and resolutions are per quality tier. Frame costs are targets until measured on the GTX 1650.
