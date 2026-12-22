@@ -678,7 +678,15 @@ export function sceneCue(chapter: keyof typeof S.scenes): CueId {
  * The Arrival-to-About score while it plays: the context time of the score's time 0 (= the transition clock's 0), whether it is in step
  * with the picture, whether a skip has handed over, and until when (performance.now()) the picture may wait for it to be heard.
  */
-let chapterScore: { origin: number; synced: boolean; skipped: boolean; holdUntil: number } | null = null;
+let chapterScore: { origin: number; synced: boolean; skipped: boolean; holdUntil: number; behind: boolean } | null = null;
+/**
+ * 4C perf: the transition's first frame has been asked for (the score starts on the next one, once that frame has been drawn: a frame
+ * that stalls is then never heard as music running ahead of a still picture), and when the director last asked for the clock.
+ */
+let scoreArmed = false;
+let lastFollowMs = 0;
+/** 4C perf: the page's usual gap between two frames in this transition (s; a running average in which a stall counts as at most `factor` usual gaps), 0 until measured. */
+let usualGap = 0;
 
 function scoreTransition(): boolean {
     const s = useExperience.getState();
@@ -718,7 +726,7 @@ function startScore(elapsed: number): boolean {
         chapterScore = null;
         return false;
     }
-    chapterScore = { origin, synced: true, skipped: false, holdUntil: performance.now() + (S.startLead + S.startGraceSeconds) * 1000 };
+    chapterScore = { origin, synced: true, skipped: false, holdUntil: performance.now() + (S.startLead + S.startGraceSeconds) * 1000, behind: false };
     if (voices.bed) stopVoice("bed", at, late ? S.toggleFade : S.score.bedFade);
     bedPlan = null;
     const themeAt = origin + S.score.themeAt;
@@ -757,6 +765,15 @@ function skipScore() {
  * It never runs backwards.
  */
 function followScore(elapsed: number, step: number): number {
+    const nowMs = performance.now();
+    // 4C perf: how long since the director last asked (a frame normally; much longer after a stall of the page).
+    const gap = lastFollowMs > 0 ? (nowMs - lastFollowMs) / 1000 : 0;
+    lastFollowMs = nowMs;
+    const T = S.stall;
+    const stalled = gap > T.gap && gap > T.factor * usualGap;
+    // The usual gap learns from every frame, a stalled one counting as at most `factor` usual gaps: one long stall barely moves it, while a
+    // page that is slow throughout (even from its first frame) is soon recognised as slow, not as stalling, and the picture follows the score.
+    if (gap > 0) usualGap = usualGap === 0 ? Math.min(gap, T.gap) : usualGap * 0.9 + Math.min(gap, T.factor * usualGap) * 0.1;
     if (!ctx || !wanted()) {
         dropScore(S.toggleFade);
         return elapsed + step;
@@ -766,15 +783,37 @@ function followScore(elapsed: number, step: number): number {
         else if (!chapterScore && !voices.about) startTheme(ctx.currentTime + S.scheduleLead, S.score.themeSkipFade);
         return elapsed + step;
     }
-    const nowMs = performance.now();
     if (ctx.state !== "running") {
         if (chapterScore && nowMs < Math.max(chapterScore.holdUntil, holdUntil)) return elapsed;
         if (chapterScore) chapterScore.synced = false;
         return elapsed + step;
     }
+    // 4C perf: at the very start, the picture holds its first frame once, and the score starts on the next frame (after that one is drawn).
+    if (!chapterScore && elapsed <= EPS && !scoreArmed) {
+        scoreArmed = true;
+        return elapsed;
+    }
     if ((!chapterScore || !chapterScore.synced) && !startScore(elapsed)) return elapsed + step;
-    const heard = heardNow(nowMs) - chapterScore!.origin;
-    if (heard < elapsed) return nowMs < chapterScore!.holdUntil ? elapsed : elapsed + step;
+    const score = chapterScore!;
+    const heard = heardNow(nowMs) - score.origin;
+    if (heard < elapsed) {
+        score.behind = false;
+        return nowMs < score.holdUntil ? elapsed : elapsed + step;
+    }
+    // 4C perf: after a stall the score has run on while no frame was drawn. The picture does not jump to it: the stalled frame takes one
+    // ordinary step, and from the next frame the picture catches up at a bounded multiple of real time (SOUNDTRACK.stall), then follows the
+    // score exactly again once it has reached it. The score itself is not touched.
+    const ahead = heard - elapsed;
+    if (stalled && ahead > T.ahead) {
+        score.behind = true;
+        return elapsed + step;
+    }
+    if (score.behind) {
+        const rate = Math.min(T.maxRate, 1 + Math.max(T.minExtra, ahead / T.window));
+        const next = elapsed + gap * rate;
+        if (next < heard) return next;
+        score.behind = false;
+    }
     return heard;
 }
 
@@ -800,6 +839,9 @@ function aboutMusicOn(): boolean {
 function chapterTransitionStarts(from: string, to: string, reduced: boolean) {
     dropScore(S.toggleFade);
     transition.follow = null;
+    scoreArmed = false;
+    lastFollowMs = 0;
+    usualGap = 0;
     if (from === "arrival" && to === "about" && !reduced) {
         // The picture follows the score from its first frame; the score itself starts on that frame (followScore).
         transition.follow = followScore;
