@@ -3,7 +3,8 @@ import { reviewParams } from "@/three/scenes/arrival/review";
 
 /**
  * The transition clock as About's layers and panel read it. The SceneDirector is its only writer (state `transition.elapsed`, advanced by
- * each rendered frame's delta capped at 1/30 s); this only names the running direction.
+ * each rendered frame's delta capped at 1/30 s; 4C: while Arrival to About's score plays, it follows the score's audio clock, and a skip
+ * hurries it); this only names the running direction.
  */
 export type AboutDirection = "in" | "out" | null;
 
