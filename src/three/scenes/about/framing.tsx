@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef } from "react";
+import { useEffect } from "react";
 import { useFrame } from "@react-three/fiber";
 import * as THREE from "three";
 import { ABOUT_FRAMING } from "@/config/about";
@@ -57,47 +57,57 @@ function aboutWindow(aspect: number): Window2 {
  * the camera, its position and its field of view (ARRIVAL_CAMERA, never changed). During Arrival to About it moves from Arrival's
  * window to About's on the transition's eased progress, and back the other way; on desktop both windows are the same, so nothing moves.
  */
-export function AboutFraming() {
-    const last = useRef({ key: "" });
+export const aboutView = {
+    /**
+     * Set by the storyboard during a transition (4B-6): the weight of About's window, 0 or 1. The copies of Arrival are fixed to the
+     * screen, so on phones (where the two windows differ) Arrival is drawn and copied in its own window and About's world in its own,
+     * with no slide between them. Null: the eased transition progress (reduced motion's cross-fade), or 1 at rest.
+     */
+    k: null as number | null,
+};
 
-    useFrame((state) => {
-        const camera = state.camera as THREE.PerspectiveCamera;
-        const w = state.size.width;
-        const h = Math.max(1, state.size.height);
-        const aspect = w / h;
-        const { from, to } = useExperience.getState();
-        // Weight of About's window: 1 while About is shown, the eased progress while it comes in, falling while it leaves.
-        const k = from === to ? 1 : to === "about" ? transition.progress : 1 - transition.progress;
-        const a = arrivalWindow(aspect);
-        const b = aboutWindow(aspect);
-        const hd = a.hd + (b.hd - a.hd) * k;
-        const cx = a.cx + (b.cx - a.cx) * k;
-        const cy = a.cy + (b.cy - a.cy) * k;
+/** Sets the camera's view window for About (the weight from aboutView, else from the transition), and publishes it in `framing`. */
+export function frameAbout(camera: THREE.PerspectiveCamera, width: number, height: number) {
+    const w = width;
+    const h = Math.max(1, height);
+    const aspect = w / h;
+    const { from, to } = useExperience.getState();
+    // Weight of About's window: 1 while About is shown, the eased progress while it comes in, falling while it leaves.
+    const k = aboutView.k ?? (from === to ? 1 : to === "about" ? transition.progress : 1 - transition.progress);
+    const a = arrivalWindow(aspect);
+    const b = aboutWindow(aspect);
+    const hd = a.hd + (b.hd - a.hd) * k;
+    const cx = a.cx + (b.cx - a.cx) * k;
+    const cy = a.cy + (b.cy - a.cy) * k;
 
-        const tanFull = Math.tan((camera.fov * DEG) / 2);
-        const zoom = tanFull / ((hd * PXU) / 2);
-        const identity = Math.abs(zoom - 1) < 1e-4 && Math.abs(cx - CENTRE.x) < 1e-3 && Math.abs(cy - CENTRE.y) < 1e-3;
-        const key = `${w}x${h}:${camera.fov.toFixed(4)}:${zoom.toFixed(6)}:${cx.toFixed(3)}:${cy.toFixed(3)}`;
-        if (identity) {
-            if (camera.view?.enabled) {
-                camera.clearViewOffset();
-                camera.updateProjectionMatrix();
-            }
-        } else if (last.current.key !== key || !camera.view?.enabled) {
-            const fullW = w * zoom;
-            const fullH = h * zoom;
-            camera.setViewOffset(fullW, fullH, (fullW - w) / 2 + ((cx - CENTRE.x) / hd) * h, (fullH - h) / 2 + ((cy - CENTRE.y) / hd) * h, w, h);
+    const tanFull = Math.tan((camera.fov * DEG) / 2);
+    const zoom = tanFull / ((hd * PXU) / 2);
+    const identity = Math.abs(zoom - 1) < 1e-4 && Math.abs(cx - CENTRE.x) < 1e-3 && Math.abs(cy - CENTRE.y) < 1e-3;
+    if (identity) {
+        if (camera.view?.enabled) {
+            camera.clearViewOffset();
+            camera.updateProjectionMatrix();
         }
-        last.current.key = key;
-        framing.cx = cx;
-        framing.cy = cy;
-        framing.hd = hd;
-        framing.wd = hd * aspect;
-    }, -94);
+    } else {
+        // Every time, not only on a change: while Arrival is mounted (during a transition) its FramingRig sets its own window just before
+        // this, so a window that only changes here would otherwise be overwritten on every frame it stays the same.
+        const fullW = w * zoom;
+        const fullH = h * zoom;
+        camera.setViewOffset(fullW, fullH, (fullW - w) / 2 + ((cx - CENTRE.x) / hd) * h, (fullH - h) / 2 + ((cy - CENTRE.y) / hd) * h, w, h);
+    }
+    framing.cx = cx;
+    framing.cy = cy;
+    framing.hd = hd;
+    framing.wd = hd * aspect;
+}
+
+export function AboutFraming() {
+    useFrame((state) => frameAbout(state.camera as THREE.PerspectiveCamera, state.size.width, state.size.height), -94);
 
     // On leaving, make Arrival's FramingRig re-apply its own window on its next frame (its change check reads framing.cx).
     useEffect(
         () => () => {
+            aboutView.k = null;
             framing.cx = Number.NaN;
         },
         [],
