@@ -66,6 +66,20 @@ function stepWake(w: Wake, delta: number) {
     w.n = n;
 }
 
+/**
+ * 4C perf: the compose quads' material options (both layers: one program). Shared with the program warm-up (prepare/programs.ts), so the
+ * program compiled ahead of the transition is exactly the one drawn here.
+ */
+export const COMPOSE_MATERIAL: THREE.ShaderMaterialParameters = {
+    vertexShader: QUAD_VERTEX,
+    fragmentShader: COMPOSE_FRAGMENT,
+    transparent: true,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+    depthTest: true,
+    toneMapped: false,
+};
+
 /** Exported for tests and the transition (4B-4): where the content rectangle is, in design px (z = 0: none). */
 export const nebulaState = {
     panel: new THREE.Vector4(),
@@ -113,8 +127,7 @@ export function Nebula() {
     const { far, near, quadGeometry } = useMemo(() => {
         const make = (isNear: boolean) =>
             new THREE.ShaderMaterial({
-                vertexShader: QUAD_VERTEX,
-                fragmentShader: COMPOSE_FRAGMENT,
+                ...COMPOSE_MATERIAL,
                 uniforms: {
                     uCloud: { value: (isNear ? rig.near : rig.far).texture },
                     uLight: { value: rig.light.texture },
@@ -141,11 +154,6 @@ export function Nebula() {
                     uBloomK: { value: ENVIRONMENT.bloom },
                     uReveal: { value: new THREE.Vector3(99, ABOUT_REVEAL.edge, ABOUT_REVEAL.flare) },
                 },
-                transparent: true,
-                blending: THREE.AdditiveBlending,
-                depthWrite: false,
-                depthTest: true,
-                toneMapped: false,
             });
         return { far: make(false), near: make(true), quadGeometry: new THREE.PlaneGeometry(1, 1) };
     }, [rig, data, wake]);
