@@ -146,7 +146,8 @@ uniform vec4 uHero;          // hero text block, design px (x, y, w, h)
 uniform vec4 uWindow;        // visible design window (x0, y0, w, h)
 uniform sampler2D uCapFull, uCapPlain; uniform vec4 uCapFrame; uniform float uHasCap;
 varying vec3 vColour; varying float vAlpha;
-vec2 capUv(vec2 d) { return vec2((d.x - uCapFrame.x) / uCapFrame.z + 0.5, 0.5 - (d.y - uCapFrame.y) / uCapFrame.w); }
+// The copies are fixed to the screen (4B-6): a design point d of the window now was seen, at capture, at the same place on the screen.
+vec2 capUv(vec2 d) { vec2 f = (d - uWindow.xy) / uWindow.zw; return vec2(f.x, 1.0 - f.y); }
 vec3 nebulaAt(vec2 d) { vec2 uv = capUv(d); if (uHasCap < 0.5 || uv.x < 0.0 || uv.y < 0.0 || uv.x > 1.0 || uv.y > 1.0) return vec3(0.0);
   return max(textureLod(uCapFull, uv, 0.0).rgb - textureLod(uCapPlain, uv, 0.0).rgb, 0.0); }
 void main() {
