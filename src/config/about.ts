@@ -318,19 +318,28 @@ export const ENVIRONMENT = {
     nebulaScale: { high: 0.5, medium: 0.5, low: 0.34 },
     /** Clouds refresh this many times a second (far and near layers alternate). They move under 2 px/s, so this is not visible. */
     cloudHz: 15,
-    ribbons: { high: 200, medium: 140, low: 80 },
-    ribbonSegments: 64,
+    /**
+     * Refinement 2: the light target (strands, knots, embers, portrait glow) is drawn finer than the clouds, so the fine strands stay crisp.
+     * Fraction of the screen's resolution per tier.
+     */
+    lightScale: { high: 0.75, medium: 0.6, low: 0.4 },
+    /**
+     * Refinement 2: bundled strands along the guides (after Arrival's plasma strands): how many per tier (plus a few spokes at every knot),
+     * segments per strand, their gain, how strongly the knots' travelling pulses brighten them, how far up the plasma ramp their brightness
+     * reaches (`heat`), and the knots' own glow.
+     */
+    strands: { count: { high: 1400, medium: 950, low: 520 }, segments: 32, gain: 0.42, pulse: 1.6, heat: 1.0, knotGain: 0.55 },
     embers: { high: 25000, medium: 17000, low: 9000 },
     dust: { high: 6000, medium: 4200, low: 2400 },
     stars: 1800,
-    /** Readability: inside the content rectangle (with a 40 px falloff) the near layer drops to 35% and the far layer to 60%. */
-    readability: { near: 0.35, far: 0.6, falloff: 40 },
+    /** Readability: inside the content rectangle (with a 40 px falloff) the near layer drops to 22% and the far layer to 40% (refinement 2: darker). */
+    readability: { near: 0.22, far: 0.4, falloff: 40 },
     /** Bloom: levels of the down-up blur over the half-resolution light target. */
     bloomLevels: 4,
-    bloom: 0.35,
+    bloom: 0.28,
     exposure: 0.85,
     /** Gain of the far (broad) and near (fibrous) cloud layers. */
-    cloudGain: { far: 0.4, near: 0.85 },
+    cloudGain: { far: 0.28, near: 0.72 },
 } as const;
 
 /** The planet in About (Arrival's own planet, drawn with its own shader and textures at a new place). Rates are in PLANET_RATE. */
@@ -354,27 +363,39 @@ export const RIDGES = {
             name: "distant",
             depth: 1150,
             grid: { high: [385, 49], medium: [289, 37], low: [193, 25] },
-            crest: [[-260, 688], [0, 684], [180, 690], [330, 672], [420, 690], [560, 694], [700, 686], [860, 690], [980, 676], [1100, 686], [1240, 680], [1376, 690], [1640, 686]],
-            rough: 26,
+            crest: [[-260, 700], [0, 694], [200, 698], [400, 706], [600, 708], [800, 704], [1000, 702], [1200, 708], [1376, 714], [1640, 710]],
+            rough: 16,
             haze: 0.62,
         },
         {
             name: "mid",
             depth: 720,
             grid: { high: [321, 65], medium: [241, 49], low: [161, 33] },
-            crest: [[-260, 700], [0, 698], [120, 704], [220, 694], [280, 688], [322, 676], [380, 690], [470, 712], [600, 722], [720, 712], [800, 714], [880, 700], [960, 718], [1040, 712], [1170, 699], [1250, 712], [1376, 722], [1640, 716]],
-            rough: 18,
+            crest: [[-260, 712], [0, 708], [200, 716], [420, 726], [600, 732], [800, 730], [1000, 728], [1200, 736], [1376, 744], [1640, 740]],
+            rough: 14,
             haze: 0.34,
         },
         {
             name: "near",
             depth: 380,
             grid: { high: [337, 65], medium: [253, 49], low: [169, 33] },
-            crest: [[-260, 612], [-60, 622], [20, 636], [80, 640], [132, 628], [180, 650], [230, 690], [300, 712], [420, 734], [560, 742], [700, 748], [860, 744], [1000, 738], [1120, 746], [1260, 744], [1376, 752], [1640, 748]],
+            crest: [[-260, 650], [-60, 654], [60, 662], [160, 672], [260, 702], [360, 730], [500, 750], [700, 758], [900, 756], [1100, 758], [1300, 762], [1640, 762]],
             rough: 12,
             haze: 0.12,
         },
     ],
+    /**
+     * Refinement 2: each strip's mountains (distant, mid, near): how many, their heights (design px; a power law, so a few dominate), base
+     * half-width per px of height, and an envelope [x, k] on the height across the width: high on the left, low under the content column,
+     * lower toward the planet so it stays clear.
+     */
+    peaks: [
+        { count: 30, height: [10, 58], spread: [1.3, 2.6], envelope: [[-260, 1.0], [380, 1.0], [560, 0.6], [700, 0.42], [1150, 0.42], [1260, 0.62], [1640, 0.6]] },
+        { count: 22, height: [12, 66], spread: [1.2, 2.4], envelope: [[-260, 1.0], [300, 1.0], [520, 0.65], [680, 0.4], [1150, 0.42], [1300, 0.55], [1640, 0.55]] },
+        { count: 15, height: [16, 86], spread: [1.1, 2.2], envelope: [[-260, 1.0], [220, 1.0], [420, 0.55], [640, 0.3], [1150, 0.3], [1300, 0.35], [1640, 0.35]] },
+    ],
+    /** Refinement 2: how far the mountains' pyramids come toward the camera, per px of their height. */
+    peakRelief: 1.8,
     /** Bottom of every strip, below the drawn area. */
     bottom: 1000,
     /** No crest rises above `y` between x0 and x1 (the content column ends about y 668 at 1376 x 768): the ridges stay clear of the text. */
