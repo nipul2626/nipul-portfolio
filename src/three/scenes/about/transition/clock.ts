@@ -1,0 +1,25 @@
+import { transition, useExperience } from "@/state/experience";
+import { reviewParams } from "@/three/scenes/arrival/review";
+
+/**
+ * The transition clock as About's layers and panel read it. The SceneDirector is its only writer (state `transition.elapsed`, advanced by
+ * each rendered frame's delta capped at 1/30 s); this only names the running direction.
+ */
+export type AboutDirection = "in" | "out" | null;
+
+export function aboutTransition(): { direction: AboutDirection; elapsed: number; duration: number; reduced: boolean } {
+    const { from, to, reducedMotion } = useExperience.getState();
+    let direction: AboutDirection = null;
+    if (from !== to && to === "about") direction = "in";
+    else if (from !== to && from === "about") direction = "out";
+    return { direction, elapsed: transition.elapsed, duration: transition.duration, reduced: reducedMotion };
+}
+
+declare global {
+    interface Window {
+        /** Review builds only: the transition clock, read by the panel-sync and hidden-tab tests. */
+        __chapterTransition?: typeof transition;
+    }
+}
+
+if (typeof window !== "undefined" && reviewParams()) window.__chapterTransition = transition;
