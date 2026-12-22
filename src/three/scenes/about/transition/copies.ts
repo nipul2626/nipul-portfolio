@@ -40,21 +40,12 @@ uniform vec4 uFrame;   // the visible design window now
 uniform vec2 uRes;
 uniform vec4 uGlobe;   // Arrival's globe (design px: x, y, r) and how much of it is left out (About's planet stands there instead)
 float globe(vec2 q) { return uGlobe.w * (1.0 - smoothstep(uGlobe.z - 1.5, uGlobe.z + 1.5, length(q - uGlobe.xy))); }
-// The copies are pictures of the screen, so they stay fixed to it (4B-6): on phones About's window differs from Arrival's and the
-// world behind them is drawn in its own window, while each copy still shows exactly the screen it was taken from. Design positions in
-// these shaders are those of the captured window; uFrame (the window now) only maps About's own places (the face) into it.
-vec2 fragToDesign(vec2 f) { return vec2(uCap.x + (f.x / uRes.x - 0.5) * uCap.z, uCap.y + (0.5 - f.y / uRes.y) * uCap.w); }
-vec2 toCap(vec2 d) { return uCap.xy + (d - uFrame.xy) * uCap.zw / uFrame.zw; }
+vec2 fragToDesign(vec2 f) { return vec2(uFrame.x + (f.x / uRes.x - 0.5) * uFrame.z, uFrame.y + (0.5 - f.y / uRes.y) * uFrame.w); }
 vec2 capUv(vec2 d) { return vec2((d.x - uCap.x) / uCap.z + 0.5, 0.5 - (d.y - uCap.y) / uCap.w); }
 float inside(vec2 uv) { vec2 e = step(vec2(0.0), uv) * step(uv, vec2(1.0)); return e.x * e.y; }
-// A soft version for light that is added (the turned nebula): its rectangle's edges never show, on any screen shape.
-float insideSoft(vec2 uv) { vec2 e = smoothstep(vec2(0.0), vec2(0.08), uv) * smoothstep(vec2(0.0), vec2(0.08), 1.0 - uv); return e.x * e.y; }
-// Past the copy's edge (a zoomed-out or sunken layer shows a little more than was drawn) the picture is mirrored, not clamped: a clamped
-// edge row stretches into streaks, a mirrored strip of rock or sky reads as more of the same.
-vec2 mirrorUv(vec2 uv) { return 1.0 - abs(1.0 - abs(uv)); }
-vec3 full(vec2 d) { return texture2D(uFull, mirrorUv(capUv(d))).rgb; }
-vec3 plain(vec2 d) { return texture2D(uPlain, mirrorUv(capUv(d))).rgb; }
-vec3 back(vec2 d) { return texture2D(uBack, mirrorUv(capUv(d))).rgb; }
+vec3 full(vec2 d) { return texture2D(uFull, capUv(d)).rgb; }
+vec3 plain(vec2 d) { return texture2D(uPlain, capUv(d)).rgb; }
+vec3 back(vec2 d) { return texture2D(uBack, capUv(d)).rgb; }
 // A zoom out about the captured view's centre (s < 1 shrinks the picture): the design pixel of the copy seen at d.
 vec2 zoomed(vec2 d, float s) { return uCap.xy + (d - uCap.xy) / s; }
 float terrainRegion(vec2 q) { return smoothstep(470.0, 545.0, q.y); }
@@ -81,7 +72,7 @@ void main() {
   vec2 d = fragToDesign(gl_FragCoord.xy);
   vec2 q = zoomed(d, uZoom);
   float cut = max(terrainAlpha(q), astronautAlpha(q));
-  // Past the copy's edge (the zoom shows a little more than was drawn) the picture carries on mirrored, never a dark border.
+  // Past the copy's edge (the zoom shows a little more than was drawn) its edge pixels carry on (clamped), never a dark border.
   vec3 c = mix(plain(q), back(q), cut);
   float a = uAlpha * (1.0 - globe(q));
   gl_FragColor = vec4(c * a, a);
@@ -146,12 +137,11 @@ void main() {
 
   // The nebula's light (full - plain), turned about the face, more near it, and added.
   if (uNebula.w > 0.001) {
-    vec2 face = toCap(uFace);
-    vec2 r = d - face;
+    vec2 r = d - uFace;
     float k = uNebula.y * (0.35 + 0.65 * exp(-length(r) / 520.0));
     float c = cos(k), s = sin(k);
-    vec2 q = zoomed(face + vec2(c * r.x - s * r.y, s * r.x + c * r.y), uNebula.x);
-    vec3 l = max(full(q) - plain(q), 0.0) * insideSoft(capUv(q)) * (1.0 - astronautRegion(q));
+    vec2 q = zoomed(uFace + vec2(c * r.x - s * r.y, s * r.x + c * r.y), uNebula.x);
+    vec3 l = max(full(q) - plain(q), 0.0) * inside(capUv(q)) * (1.0 - astronautRegion(q));
     col.rgb += l * uNebula.w;
   }
   gl_FragColor = col;
@@ -207,8 +197,6 @@ export interface ArrivalCopies {
     take: (kind: CopyKind) => void;
     /** Whether the copy last asked for has been taken (by a frame drawn since). */
     taken: (kind: CopyKind) => boolean;
-    /** Records the window a copy of Arrival is being taken with, when the window was set after `take` on the same frame. */
-    recordView: (now: THREE.Vector4) => void;
     /** For a `plain` copy: switches Arrival's effects off until the copy is taken (call after their frame hook, before the render). */
     arm: () => void;
     /** The texture of a copy (for the overlay and the veil). */
@@ -354,9 +342,6 @@ export function createArrivalCopies(): ArrivalCopies {
         },
         texture: (kind) => tex[kind],
         taken: (kind) => has[kind],
-        recordView(now) {
-            view.copy(now);
-        },
         resize(gl, now) {
             frame.copy(now);
             const s = gl.getDrawingBufferSize(new THREE.Vector2());
