@@ -48,6 +48,11 @@ interface ExperienceState {
     introSkipped: boolean;
     /** Phase 4: a chapter asked for while a transition was running. It starts as soon as that transition has settled. */
     queued: ChapterId | null;
+    /**
+     * Phase 4C perf: a chapter asked for while its world is still being prepared ahead of time (holdChapterStart). Nothing changes
+     * meanwhile (the current chapter stays exactly as it is, and no transition, score or panel starts); it starts once the preparation is done.
+     */
+    held: ChapterId | null;
     goTo: (id: ChapterId, instant?: boolean) => void;
     settle: () => void;
     announce: (text: string) => void;
@@ -79,6 +84,29 @@ export const transition = {
     /** Phase 4C: 1 normally; above 1 while a skip hurries the rest of the transition (skipTransition). */
     rush: 1,
 };
+
+/**
+ * Phase 4C perf: chapters whose transitions wait until their world has been prepared ahead of time (About: every shader program compiled
+ * and its geometry built, three/scenes/about/prepare). Registered by the director while such a chapter can be reached; released by the
+ * preparation when it is done (or fails, or the 3D view goes away). A request made meanwhile is held (`held`) and then starts normally.
+ */
+const startHolds = new Set<ChapterId>();
+
+export function holdChapterStart(id: ChapterId) {
+    startHolds.add(id);
+}
+
+export function releaseChapterStart(id: ChapterId) {
+    if (!startHolds.delete(id)) return;
+    const { held, goTo } = useExperience.getState();
+    if (held !== id) return;
+    useExperience.setState({ held: null });
+    goTo(id);
+}
+
+export function isChapterStartHeld(id: ChapterId) {
+    return startHolds.has(id);
+}
 
 /**
  * Phase 4C: skip the rest of the running transition (Escape, or the Skip control). Nothing is cut: the remaining time plays `rush` times
@@ -119,21 +147,25 @@ export const useExperience = create<ExperienceState>((set) => ({
     clockHold: true,
     introSkipped: false,
     queued: null,
+    held: null,
     goTo: (id, instant = false) =>
         set((s) => {
             const running = s.from !== s.to;
+            // Phase 4C perf: a new request replaces one that is waiting for its preparation (the last one wins).
+            const held = s.held !== null && s.held !== id ? { held: null } : {};
             if (!isChapterReady(id)) {
-                return { notice: { id: ++noticeCount, text: `${chapterById[id].label} is not open yet. You are staying on ${chapterById[s.to].label}.` } };
+                return { ...held, notice: { id: ++noticeCount, text: `${chapterById[id].label} is not open yet. You are staying on ${chapterById[s.to].label}.` } };
             }
             // Phase 4: a transition always plays to its end. A request made meanwhile waits for it (the last one wins).
-            if (running) return { queued: id === s.to ? null : id };
-            if (id === s.to) return s;
+            if (running) return { ...held, queued: id === s.to ? null : id };
+            if (id === s.to) return s.held !== null ? { held: null } : s;
+            if (!instant && startHolds.has(id)) return { held: id };
             // Phase 4: reduced motion gets a short cross-fade instead of a cut (the director picks its length).
             transition.progress = instant ? 1 : 0;
             transition.elapsed = 0;
             transition.rush = 1;
             transition.duration = instant ? 0 : transitionSeconds(s.to, id, s.reducedMotion);
-            return { from: instant ? id : s.to, to: id, queued: null };
+            return { from: instant ? id : s.to, to: id, queued: null, held: null };
         }),
     settle: () => {
         set((s) => ({ from: s.to }));
