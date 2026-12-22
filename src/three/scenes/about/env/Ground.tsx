@@ -6,10 +6,10 @@ import * as THREE from "three";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 import { ABOUT_ROCKS, RIDGES } from "@/config/about";
 import { ASSETS, PXU, designToWorld } from "@/config/arrival";
+import { useExperience } from "@/state/experience";
 import { aboutMotion } from "../clock";
 import { GROUND_FRAGMENT, GROUND_VERTEX, ridgeGeometry } from "./ridges";
 import { collapseUniforms, windowOf } from "../collapse/dissolve";
-import { useAboutQuality } from "../quality";
 
 const TAU = Math.PI * 2;
 
@@ -27,7 +27,7 @@ export const groundCollapse = {
  * and three small asteroids, all with the same charcoal surface (Arrival's rock scans, loaded once and shared) and orange edge light.
  */
 export function Ground() {
-    const quality = useAboutQuality();
+    const quality = useExperience((s) => s.quality);
     const gltf = useLoader(GLTFLoader, ASSETS.floaters.glb);
     const [diffuse] = useLoader(THREE.TextureLoader, [ASSETS.floaters.diffuse, ASSETS.floaters.normal, ASSETS.floaters.arm]);
 
