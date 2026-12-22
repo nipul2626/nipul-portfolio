@@ -1,4 +1,3 @@
-"use client";
 
 import { useEffect, useMemo } from "react";
 import { useFrame, useLoader } from "@react-three/fiber";
