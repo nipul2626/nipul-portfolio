@@ -3,14 +3,18 @@
  *
  * The music is written on one grid that starts at ENTER: 120 BPM in 4/4, a beat of 0.5 s, a bar of 2.0 s, and bar 1 begins 0.4 s after
  * ENTER (the opening file starts with 0.4 s of intentional silence, so file time equals opening time). Bar n starts at 0.4 + 2(n - 1) s:
- * bar 9 at 16.4 s, bar 10 (the climax, the reveal) at 18.4 s, bar 13 (the Arrival bed) at 24.4 s.
+ * bar 9 at 16.4 s, bar 10 (the climax, the reveal) at 18.4 s, bar 12 (4C: Arrival's anticipation theme) at 22.4 s.
  *
- * The three files are the approved Step 1 masters, unaltered: AAC-LC, 48 kHz stereo. Their levels are printed in them (opening about
- * -18 LUFS, release -21 LUFS, bed -30 LUFS), so every cue plays at unity gain.
+ * The opening and release files are the approved Phase 3C masters, unaltered. Phase 4C adds three original cues (AAC-LC, 48 kHz stereo,
+ * levels printed in them, so every cue plays at unity gain):
+ *  - `bed`: Arrival's anticipation theme (replaces the Phase 3C bed): from near silence a slow 80 s build, layer by layer, to a held
+ *    plateau that loops seamlessly (file 0-112 s, loop 80-112 s; plateau about -23 LUFS);
+ *  - `transition`: the Arrival-to-About score, 12.5 s on the picture's own clock plus a 4 s resolving tail (about -20 LUFS);
+ *  - `about`: About's theme, a ticking pulse under slowly gathering layers (file 0-96 s, loop 48-96 s; about -27 LUFS).
  */
 import type { ChapterId } from "./chapters";
 
-export type CueId = "opening" | "release" | "bed";
+export type CueId = "opening" | "release" | "bed" | "transition" | "about";
 
 export interface CueFile {
     path: string;
@@ -18,13 +22,17 @@ export interface CueFile {
     bytes: number;
     /** Linear gain of the cue (1 = as mastered). */
     gain: number;
+    /** 4C: a looping cue plays from 0 once, then repeats from here (s) to its end; absent: plays once. */
+    loopStart?: number;
 }
 
 export const SOUNDTRACK = {
     files: {
         opening: { path: "/assets/audio/opening/opening.m4a", bytes: 495_311, gain: 1 },
         release: { path: "/assets/audio/opening/release.m4a", bytes: 86_740, gain: 1 },
-        bed: { path: "/assets/audio/arrival/bed.m4a", bytes: 652_768, gain: 1 },
+        bed: { path: "/assets/audio/arrival/anticipation.m4a", bytes: 2_277_040, gain: 1, loopStart: 80 },
+        transition: { path: "/assets/audio/about/transition.m4a", bytes: 335_687, gain: 1 },
+        about: { path: "/assets/audio/about/theme.m4a", bytes: 1_981_701, gain: 1, loopStart: 48 },
     } satisfies Record<CueId, CueFile>,
 
     /** The musical grid, in seconds after ENTER. */
@@ -33,10 +41,11 @@ export const SOUNDTRACK = {
     climax: 18.4,
     /** The opening cue's natural end (its reverb tail and about 2 s of near-silence from 22.4 s are part of the file). */
     openingEnd: 24.4,
-    /** The Arrival bed enters on the downbeat of bar 13 (P2). */
-    bedAt: 24.4,
-    /** The bed is a 16-bar seamless loop. */
-    bedLoop: 32.0,
+    /**
+     * 4C: Arrival's anticipation theme enters on the downbeat of bar 12, from near silence: the climax has died away by about 21 s
+     * (the opening's own tail runs on to 24.4 s underneath it).
+     */
+    bedAt: 22.4,
     /** P4: SOUND ON during the opening joins the score at the next beat up to the downbeat of bar 9; later, the bed at the next bar. */
     joinScoreUntil: 16.4,
     /** The skip release cue's length; after a skip (or with reduced motion) the bed enters on the first bar after it ends. */
@@ -63,10 +72,18 @@ export const SOUNDTRACK = {
     preferenceKey: "nr-portfolio:sound",
 
     /**
-     * The music each chapter plays. Every chapter keeps the Arrival bed, so moving between chapters never restarts or changes it. (Only
-     * Arrival is built; a chapter that gets its own music later adds its file and its entry here, and a bar-aligned cross-fade then.)
+     * The music each chapter plays at rest. 4C: About has its theme; the chapters not built yet keep Arrival's.
      */
-    scenes: { arrival: "bed", about: "bed", skills: "bed", projects: "bed", contact: "bed" } satisfies Record<ChapterId, CueId>,
+    scenes: { arrival: "bed", about: "about", skills: "bed", projects: "bed", contact: "bed" } satisfies Record<ChapterId, CueId>,
+
+    /**
+     * 4C: the Arrival-to-About score and its hand-overs (seconds). The score starts with the transition's clock and, while it plays, is that
+     * clock (the picture follows the audio). Arrival's theme fades out under its opening (`bedFade`); About's theme enters at `themeAt` on
+     * the score's clock, fading in over `themeFade` as the score resolves. A skip fades the score over `skipFade` and brings the theme in at
+     * once. Reduced motion cross-fades the two themes over `reducedFade`; About to Arrival brings Arrival's theme back (at its own phase)
+     * over `returnFade`.
+     */
+    score: { bedFade: 2.5, themeAt: 12.5, themeFade: 2.5, skipFade: 0.8, themeSkipFade: 1.2, reducedFade: 0.8, returnFade: 1.2 },
 
     text: {
         on: "Sound on",
