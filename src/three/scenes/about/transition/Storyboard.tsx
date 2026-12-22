@@ -3,7 +3,8 @@
 import { useEffect, useMemo } from "react";
 import { useFrame, useThree } from "@react-three/fiber";
 import * as THREE from "three";
-import { ABOUT_PLANET, PLANET_RATE, STORY, TRANSITION_SECONDS } from "@/config/about";
+import { ABOUT_PLANET, ARRIVAL_DISSOLVE, FORMATION, PLANET_RATE, STORY, TRANSITION_SECONDS } from "@/config/about";
+import { MOTION } from "@/config/arrival";
 import { fxBus } from "@/three/scenes/arrival/effects/fxBus";
 import { framing } from "@/three/scenes/arrival/interaction";
 import { chapterGroups } from "@/three/chapterGroups";
@@ -16,6 +17,7 @@ import { reviewParams } from "@/three/scenes/arrival/review";
 import { aboutTransition } from "./clock";
 import { createArrivalCopies, type ArrivalCopies, type CopyKind } from "./copies";
 import { aboutView, frameAbout } from "../framing";
+import { flowTravel } from "./fields";
 
 const clamp01 = (x: number) => Math.min(1, Math.max(0, x));
 const smooth = (x: number) => {
@@ -40,66 +42,121 @@ export const story = {
     copies: null as ArrivalCopies | null,
     /** "hold" (waiting for About), "capture", "play", "live" (handing over to Arrival), "rest". */
     phase: "rest" as "hold" | "capture" | "play" | "live" | "rest",
-    /** The storyboard's own time (forward seconds; going back it runs from 1.8 to 0). */
+    /** The storyboard's own time (forward seconds, 0..12.5; going back, 99 and the return's own progress in `back`). */
     tau: 99,
+    /** About to Arrival: 1 = About at rest, 0 = Arrival. */
+    back: 1,
 };
 
+/** Arrival's planet rate (rad/s): its turn is MOTION.earth.speed degrees a second. */
+const ARRIVAL_RATE = (MOTION.earth.speed * Math.PI) / 180;
+
+/** Where the About planet starts: Arrival's globe as the copies show it on the screen now (on phones About's window is not theirs). */
+function arrivalGlobe(copies: ArrivalCopies) {
+    const cap = copies.uniforms.uCap.value as THREE.Vector4;
+    const now = copies.behindUniforms.uFrame.value as THREE.Vector4;
+    const k = now.w / cap.w;
+    const a = ABOUT_PLANET.arrival;
+    return { x: now.x + (a.x - cap.x) * k, y: now.y + (a.y - cap.y) * k, r: a.r * k };
+}
+
+function placePlanet(copies: ArrivalCopies, p: number) {
+    const from = arrivalGlobe(copies);
+    const to = ABOUT_PLANET.about;
+    planetState.x = lerp(from.x, to.x, p);
+    planetState.y = lerp(from.y, to.y, p);
+    planetState.r = lerp(from.r, to.r, p);
+}
+
 /**
- * Everything one storyboard time shows (forward seconds, 0..1.8; past the end = About at rest). The same function plays About to Arrival
- * backward, so the two directions are the same story.
+ * Everything one storyboard time shows (4C: forward seconds, 0..12.5; past the end = About at rest). Every layer reads this one time,
+ * so the picture, the matter, the text and the score (which drives the same clock) stay together.
  */
-function applyStory(tau: number, copies: ArrivalCopies, has: boolean, out: boolean) {
+function applyStory(tau: number, copies: ArrivalCopies, has: boolean) {
     const z = 1 - Math.pow(1 - clamp01(tau / STORY.zoomEnd), 3);
     const Z = STORY.zoom;
     const A = STORY.astronaut;
-    const N = STORY.nebula;
     const T = STORY.terrain;
+    const D = ARRIVAL_DISSOLVE;
     const ast = win(tau, [A.from, A.to]);
-    const terrOut = win(tau, T.fade);
     const show = has ? 1 : 0;
 
     const bu = copies.behindUniforms;
     bu.uZoom.value = lerp(1, Z.back, z);
     (bu.uGlobe.value as THREE.Vector4).w = has ? win(tau, STORY.globeCut) : 1;
-    (copies.frontUniforms.uRest.value as THREE.Vector2).set(bu.uZoom.value, bu.uAlpha.value);
     bu.uAlpha.value = show * (1 - win(tau, STORY.back.fade));
     const fu = copies.frontUniforms;
-    (fu.uTerrain.value as THREE.Vector4).set(lerp(1, Z.terrain, z), T.sink * win(tau, [0, STORY.zoomEnd]), T.warm * win(tau, [0.3, 1.4]), show * (1 - terrOut));
+    (fu.uRest.value as THREE.Vector2).set(bu.uZoom.value, bu.uAlpha.value);
+    (fu.uTerrain.value as THREE.Vector4).set(lerp(1, Z.terrain, z), T.sink * win(tau, [0, T.fade[1]]), T.warm * win(tau, T.warmIn), show * (1 - win(tau, T.fade)));
     (fu.uAstronaut.value as THREE.Vector4).set(lerp(1, Z.astronaut, z), A.rise * ast, A.blur * ast, show * (1 - ast));
-    (fu.uNebula.value as THREE.Vector4).set(lerp(1, Z.nebula, z), N.turn * win(tau, [N.from, N.to]), 0, show * (1 - win(tau, N.fade)));
+    // The disturbance (the stream and its pulses), then the break (arrivalBreak in the shader). Past the window nothing is left of it.
+    const pulse = D.pulse.gain * win(tau, D.pulse.rise) * (1 - win(tau, [D.window[1] - 1, D.pulse.end]));
+    (fu.uNebula.value as THREE.Vector4).set(Z.nebula, flowTravel(tau), pulse, show * (1 - win(tau, [D.window[1], D.window[1] + 0.6])));
+    (fu.uBreak.value as THREE.Vector4).set(tau, D.edge, D.ember, D.flow.length);
     copies.behind.visible = bu.uAlpha.value > 0.001;
-    copies.front.visible = show > 0 && tau < STORY.zoomEnd;
+    copies.front.visible = show > 0 && tau < T.fade[1] + 0.05;
 
     skyState.opacity = win(tau, STORY.sky);
-    nebulaState.opacity = win(tau, N.aboutIn);
+    // About's nebula forms where its matter arrives (ABOUT_REVEAL), not as a fade of the whole layer.
+    nebulaState.opacity = 1;
+    nebulaState.reveal = tau;
     const g = win(tau, STORY.ground.in);
     groundState.rise = STORY.ground.rise * (1 - g);
     groundState.opacity = g;
 
-    const p = win(tau, STORY.planet.glide);
-    // It starts where the copy shows Arrival's globe on the screen: the copies are fixed to the screen, and on phones About's window is
-    // not the one they were taken in (on desktop this is Arrival's globe exactly).
-    const cap = copies.uniforms.uCap.value as THREE.Vector4;
-    const now = copies.behindUniforms.uFrame.value as THREE.Vector4;
-    const k = now.w / cap.w;
-    const a = ABOUT_PLANET.arrival;
-    const from = { x: now.x + (a.x - cap.x) * k, y: now.y + (a.y - cap.y) * k, r: a.r * k };
-    const to = ABOUT_PLANET.about;
-    planetState.x = lerp(from.x, to.x, p);
-    planetState.y = lerp(from.y, to.y, p);
-    planetState.r = lerp(from.r, to.r, p);
+    // The planet glides from Arrival's globe (where the copy shows it) to About's place, turning on its own rate curve.
+    placePlanet(copies, win(tau, STORY.planet.glide));
     planetState.grade = win(tau, STORY.planet.grade);
     // The About planet cross-fades with the copy of Arrival's (the same globe, drawn by the same shader without Arrival's composite).
     planetState.opacity = has ? win(tau, STORY.planetIn) : 1;
 
     portraitState.formT = tau;
     portraitState.fade = 1;
-    portraitState.formed = win(tau, [0.8, 1.8]);
+    portraitState.formed = win(tau, [FORMATION.land[0], FORMATION.land[1] + 1]);
+}
+
+/**
+ * About to Arrival (4C): a short return. About recedes (`r` from 1, About, to 0, Arrival) while the copies of Arrival come back at rest
+ * and the planet glides back to Arrival's globe; then the director's clock hands over to the live Arrival frame.
+ */
+function applyReturn(r: number, copies: ArrivalCopies, has: boolean) {
+    const Z = STORY.zoom;
+    const A = STORY.astronaut;
+    const T = STORY.terrain;
+    const show = has ? 1 : 0;
+    const k = smooth(r);
+    const bu = copies.behindUniforms;
+    bu.uZoom.value = lerp(1, Z.back, k);
+    (bu.uGlobe.value as THREE.Vector4).w = has ? smooth(r / 0.14) : 1;
+    bu.uAlpha.value = show * (1 - k);
+    const fu = copies.frontUniforms;
+    (fu.uRest.value as THREE.Vector2).set(bu.uZoom.value, bu.uAlpha.value);
+    (fu.uTerrain.value as THREE.Vector4).set(lerp(1, Z.terrain, k), T.sink * k, 0, show * (1 - k));
+    (fu.uAstronaut.value as THREE.Vector4).set(lerp(1, Z.astronaut, k), A.rise * k, A.blur * k, show * (1 - k));
+    (fu.uNebula.value as THREE.Vector4).set(1, 0, 0, show * (1 - k));
+    (fu.uBreak.value as THREE.Vector4).set(-99, ARRIVAL_DISSOLVE.edge, 0, ARRIVAL_DISSOLVE.flow.length);
+    copies.behind.visible = bu.uAlpha.value > 0.001;
+    copies.front.visible = show > 0;
+
+    skyState.opacity = k;
+    nebulaState.opacity = k;
+    nebulaState.reveal = 99;
+    groundState.rise = STORY.ground.rise * (1 - k);
+    groundState.opacity = k;
+    placePlanet(copies, k);
+    planetState.grade = k;
+    planetState.opacity = has ? smooth(r / 0.12) : 1;
+    planetState.rate = lerp(ARRIVAL_RATE, PLANET_RATE.settled, k);
+
+    portraitState.formT = 99;
+    portraitState.fade = k;
+    portraitState.formed = k;
 }
 
 function applyRest() {
     skyState.opacity = 1;
     nebulaState.opacity = 1;
+    nebulaState.reveal = 99;
     groundState.rise = 0;
     groundState.opacity = 1;
     planetState.x = ABOUT_PLANET.about.x;
@@ -195,6 +252,7 @@ export function Storyboard() {
             view(null);
             story.phase = "rest";
             story.tau = 99;
+            story.back = 1;
             applyRest();
             copies.behind.visible = false;
             copies.front.visible = false;
@@ -242,7 +300,7 @@ export function Storyboard() {
             if (capturing) {
                 view(0, capturing);
                 if (capturing === "full") syncPlanetToArrival();
-                applyStory(0, copies, false, false);
+                applyStory(0, copies, false);
                 story.phase = "capture";
                 showAbout(false);
                 showArrival(true);
@@ -265,7 +323,8 @@ export function Storyboard() {
                 return;
             }
             story.tau = elapsed;
-            applyStory(elapsed, copies, run.captured && copies.uniforms.uHas.value > 0, false);
+            story.back = 1;
+            applyStory(elapsed, copies, run.captured && copies.uniforms.uHas.value > 0);
             return;
         }
 
@@ -300,6 +359,7 @@ export function Storyboard() {
         planetState.driven = true;
         if (reduced) {
             story.tau = 99;
+            story.back = 1;
             applyRest();
             copies.behind.visible = false;
             copies.front.visible = false;
@@ -308,10 +368,10 @@ export function Storyboard() {
             copies.veilUniforms.uAlpha.value = smooth(elapsed / Math.max(duration, 1e-3));
             return;
         }
-        const tau = STORY.zoomEnd * (1 - smooth(elapsed / rewind));
-        story.tau = tau;
-        planetState.rate = planetRate(tau);
-        applyStory(tau, copies, run.captured && copies.uniforms.uHas.value > 0, true);
+        const back = 1 - clamp01(elapsed / rewind);
+        story.tau = 99;
+        story.back = back;
+        applyReturn(back, copies, run.captured && copies.uniforms.uHas.value > 0);
     }, -90);
 
     // Arrival's effects set their on/off value at -60; a plain copy switches them off after that, for this frame's render only.
