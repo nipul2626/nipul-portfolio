@@ -160,9 +160,10 @@
   .hud-layer > .about-scroll {
     pointer-events: auto; overflow-y: auto; overscroll-behavior: contain; -webkit-overflow-scrolling: touch;
     padding: 54svh 0 0;
-    /* The text fades out under the sound control (bottom left) instead of running beneath it. */
-    -webkit-mask-image: linear-gradient(180deg, #000 calc(100% - 76px), transparent calc(100% - 22px));
-    mask-image: linear-gradient(180deg, #000 calc(100% - 76px), transparent calc(100% - 22px));
+    /* The text fades out under the header (4B-6: scrolled content no longer runs over the logo and menu) and under the sound control
+       (bottom left) instead of running beneath them. */
+    -webkit-mask-image: linear-gradient(180deg, transparent 56px, #000 96px, #000 calc(100% - 76px), transparent calc(100% - 22px));
+    mask-image: linear-gradient(180deg, transparent 56px, #000 96px, #000 calc(100% - 76px), transparent calc(100% - 22px));
   }
   .about-panel {
     position: relative; left: auto; top: auto; width: auto; height: auto; max-width: 600px; margin: 0 auto;
@@ -170,7 +171,8 @@
   }
   .about-panel::before {
     content: ""; position: absolute; z-index: -1; inset: -12svh 0 0; pointer-events: none;
-    background: linear-gradient(180deg, rgb(3 2 6 / 0) 0%, rgb(3 2 6 / 0.72) 9svh, rgb(3 2 6 / 0.85) 18svh, rgb(3 2 6 / 0.85) 100%);
+    /* 4B-6: the scrim opens a little below the last cards, so the ridges arrive as the content's floor. */
+    background: linear-gradient(180deg, rgb(3 2 6 / 0) 0%, rgb(3 2 6 / 0.72) 9svh, rgb(3 2 6 / 0.85) 18svh, rgb(3 2 6 / 0.85) calc(100% - 96px), rgb(3 2 6 / 0.4) 100%);
   }
   .about-panel > * { position: static; }
   .about-index { gap: 12px; font-size: 13px; line-height: 16px; }
