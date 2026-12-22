@@ -37,7 +37,15 @@ export function useEnvironment() {
     };
     const onVisibility = () => document.hidden && release();
 
+    // Phase 4: the address is applied only once the opening is done, after Arrival's reveal, with the normal transition. A visitor who
+    // arrives on #about sees boot, ENTER, the opening, Arrival, then the Arrival-to-About transition. Never a bypass of the opening.
+    let pending = false;
     const onHash = (instant: boolean) => {
+      if (useExperience.getState().intro !== "done") {
+        pending = true;
+        return;
+      }
+      pending = false;
       const id = window.location.hash.slice(1);
       if (isChapterId(id) && !isChapterReady(id)) {
         // A link to a chapter that is not built yet: say so, and put the address back on the chapter the visitor is actually seeing.
@@ -52,6 +60,9 @@ export function useEnvironment() {
     useExperience.setState({ quality: detectQuality() });
     onMotion();
     onHash(true);
+    const unsubscribe = useExperience.subscribe((s, prev) => {
+      if (pending && s.intro === "done" && prev.intro !== "done") onHash(false);
+    });
 
     motion.addEventListener("change", onMotion);
     window.addEventListener("pointermove", onPointer, { passive: true });
@@ -70,6 +81,7 @@ export function useEnvironment() {
       window.removeEventListener("blur", release);
       document.removeEventListener("visibilitychange", onVisibility);
       window.removeEventListener("hashchange", onHashChange);
+      unsubscribe();
     };
   }, []);
 }
