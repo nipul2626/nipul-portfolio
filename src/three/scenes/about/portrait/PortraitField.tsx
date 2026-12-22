@@ -18,19 +18,6 @@ import { BODY_FRAGMENT, BODY_VERTEX, MATTER_FRAGMENT, MATTER_VERTEX, PORTRAIT_FR
 import { useAboutQuality } from "../quality";
 import { phoneStory } from "../phoneStory";
 
-/** The hero title's block in design px (its matter is part of what forms the portrait); the configured block if it is not in the page. */
-function heroBlock(canvas: HTMLCanvasElement, out: THREE.Vector4) {
-    const title = document.querySelector(".hero h1");
-    const c = canvas.getBoundingClientRect();
-    const r = title?.getBoundingClientRect();
-    if (!r || r.width < 1 || c.width < 1) {
-        out.set(...FORMATION.heroFallback);
-        return;
-    }
-    const k = framing.hd / c.height;
-    out.set(framing.cx + (r.left - c.left - c.width / 2) * k, framing.cy + (r.top - c.top - c.height / 2) * k, r.width * k, r.height * k);
-}
-
 /** Face centre in design px (blueprint section 2). The breathing turns about it. */
 const FACE = { x: 387, y: 296 };
 
@@ -113,6 +100,9 @@ export function PortraitField() {
             uRepel: { value: null as THREE.Texture | null },
             uRepelOn: { value: 0 },
             uRepelLook: { value: new THREE.Vector3(PORTRAIT_REPEL.depthScale, PORTRAIT_REPEL.depthDim, PORTRAIT_REPEL.glow) },
+            // 4C: how a landed grain comes into focus (portraitShaders.ts formScatter / blurredPhoto).
+            uResolve: { value: new THREE.Vector3(FORMATION.resolve[0], FORMATION.resolve[1], FORMATION.scatter) },
+            uBlur: { value: FORMATION.blur },
         };
     }, [textures, quality]);
 
@@ -141,6 +131,7 @@ export function PortraitField() {
                 uFormT: uniforms.uFormT,
                 uFormFade: uniforms.uFormFade,
                 uLand: { value: new THREE.Vector2(...FORMATION.land) },
+                uRankW: { value: new THREE.Vector3(...FORMATION.rank) },
                 uOrigin: uniforms.uOrigin,
                 uSize: uniforms.uSize,
                 uDepth: uniforms.uDepth,
@@ -151,16 +142,14 @@ export function PortraitField() {
             transparent: true,
             depthWrite: false,
         });
-        // The travelling matter: the travellers in flight (additive, as light), from Arrival's copies.
+        // The travelling matter: the travellers in flight (additive, as light), from Arrival's copies (4C: the whole portrait).
         const matter = new THREE.ShaderMaterial({
             vertexShader: MATTER_VERTEX,
             fragmentShader: MATTER_FRAGMENT,
             uniforms: {
                 ...uniforms,
-                uFlightRange: { value: new THREE.Vector2(...FORMATION.flight) },
-                uSwirl: { value: FORMATION.swirl },
-                uSources: { value: new THREE.Vector3(FORMATION.sources.nebula, FORMATION.sources.hero, FORMATION.sources.dust) },
-                uHero: { value: new THREE.Vector4(...FORMATION.heroFallback) },
+                uOrbit: { value: new THREE.Vector4(FORMATION.orbit[0], FORMATION.orbit[1], FORMATION.turns[0], FORMATION.turns[1]) },
+                uTilt: { value: new THREE.Vector2(FORMATION.tilt, FORMATION.depth) },
                 uWindow: { value: new THREE.Vector4(0, 0, 1376, 768) },
                 uCapFull: { value: null },
                 uCapPlain: { value: null },
@@ -213,16 +202,13 @@ export function PortraitField() {
     useEffect(() => () => void [colour, data].forEach((t) => t.dispose()), [colour, data]);
 
     const matterRef = useRef<THREE.Points>(null);
-    const wasFlying = useRef(false);
     useFrame((state, delta) => {
         uniforms.uTime.value = aboutMotion.t;
         uniforms.uFormT.value = portraitState.formT;
         uniforms.uFormFade.value = portraitState.fade * phoneStory.dim;
-        // The matter flies only while the portrait forms (or unforms), from Arrival's copies when they exist.
-        const flying = portraitState.formT < FORMATION.land[1] + 0.05;
+        // The matter flies only while the portrait forms, from Arrival's copies when they exist (until 0.2 s after the last landing).
+        const flying = portraitState.formT < FORMATION.land[1] + 0.25;
         matterRef.current && (matterRef.current.visible = flying);
-        if (flying && !wasFlying.current) heroBlock(state.gl.domElement, materials.matter.uniforms.uHero.value as THREE.Vector4);
-        wasFlying.current = flying;
         if (flying) {
             const mu = materials.matter.uniforms;
             const c = story.copies;
