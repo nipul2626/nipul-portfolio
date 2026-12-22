@@ -3,22 +3,54 @@
 import { useEffect, useMemo, useRef } from "react";
 import { useFrame, useLoader, useThree } from "@react-three/fiber";
 import * as THREE from "three";
-import { ENVIRONMENT, PORTRAIT } from "@/config/about";
+import { ENVIRONMENT, NEBULA_WAKE, PORTRAIT } from "@/config/about";
 import { designToWorld, PXU } from "@/config/arrival";
-import { pointer, useExperience } from "@/state/experience";
 import { framing } from "@/three/scenes/arrival/interaction";
 import { viaAboutManager } from "../assets";
 import { aboutMotion } from "../clock";
+import { aboutCursor } from "../cursor";
 import { collapseUniforms, windowOf } from "../collapse/dissolve";
 import { portraitState } from "../portrait/PortraitField";
 import { NebulaRig } from "./nebulaRig";
-import { COMPOSE_FRAGMENT, QUAD_VERTEX } from "./nebulaShaders";
+import { COMPOSE_FRAGMENT, QUAD_VERTEX, WAKE } from "./nebulaShaders";
 import { useAboutQuality } from "../quality";
 
-/** Margin (design px) the offscreen passes draw around the visible window, for the parallax and the cursor's push. */
+/** Margin (design px) the offscreen passes draw around the visible window, for the cursor's push at the edges. */
 const MARGIN = 24;
 /** Phones and portrait screens scroll the content over a scrim instead (about.css); the nebula is not held back there. */
 const STACKED = "(max-width: 899px), (orientation: portrait)";
+
+/**
+ * Advances the cursor's wake: the newest place follows the cursor with its eased presence (stronger and wider when it moves); every
+ * `spacing` px of movement a new place is kept, and older places fade over `life` s. No allocation.
+ */
+function stepWake(w: { places: THREE.Vector4[]; lastX: number; lastY: number; any: boolean }, delta: number) {
+    const W = NEBULA_WAKE;
+    const c = aboutCursor;
+    const dt = Math.min(Math.max(delta, 0), 0.1);
+    const fade = Math.exp(-dt / W.life);
+    const places = w.places;
+    for (let i = 1; i < places.length; i++) {
+        places[i].z *= fade;
+        if (places[i].z < 1e-3) places[i].z = 0;
+    }
+    const moving = Math.min(1, c.speed / W.speedRef);
+    if (c.on > 0) {
+        if (Math.hypot(c.x - w.lastX, c.y - w.lastY) > W.spacing && places[0].z > 0) {
+            // keep the current place behind the cursor: shift the older ones down (the oldest is dropped)
+            for (let i = places.length - 1; i > 0; i--) places[i].copy(places[i - 1]);
+            w.lastX = c.x;
+            w.lastY = c.y;
+        }
+        places[0].set(c.x, c.y, c.on * (0.45 + 0.55 * moving), W.radius[0] + (W.radius[1] - W.radius[0]) * moving);
+    } else {
+        places[0].z *= fade;
+        if (places[0].z < 1e-3) places[0].z = 0;
+        w.lastX = c.x;
+        w.lastY = c.y;
+    }
+    w.any = places.some((p) => p.z > 0);
+}
 
 /** Exported for tests and the transition (4B-4): where the content rectangle is, in design px (z = 0: none). */
 export const nebulaState = { panel: new THREE.Vector4(), opacity: 1 };
@@ -47,6 +79,8 @@ export function Nebula() {
         };
     }, [rig]);
 
+    // 4B-R2: the cursor's wake, shared by both layers: recent places (x, y, strength, radius), the newest first. Allocated once.
+    const wake = useMemo(() => ({ places: Array.from({ length: WAKE }, () => new THREE.Vector4()), lastX: 0, lastY: 0, any: false }), []);
     const { far, near, quadGeometry } = useMemo(() => {
         const make = (isNear: boolean) =>
             new THREE.ShaderMaterial({
@@ -67,6 +101,11 @@ export function Nebula() {
                     uWin: { value: windowOf(isNear ? "nearClouds" : "farClouds") },
                     ...collapseUniforms,
                     uExposure: { value: ENVIRONMENT.exposure },
+                    uWake: { value: wake.places },
+                    uWakeK: { value: new THREE.Vector4() },
+                    uPanel: { value: nebulaState.panel },
+                    uPanelKeep: { value: ENVIRONMENT.readability.near },
+                    uPanelFall: { value: ENVIRONMENT.readability.falloff },
                     uBloomK: { value: ENVIRONMENT.bloom },
                 },
                 transparent: true,
@@ -76,7 +115,7 @@ export function Nebula() {
                 toneMapped: false,
             });
         return { far: make(false), near: make(true), quadGeometry: new THREE.PlaneGeometry(1, 1) };
-    }, [rig, data]);
+    }, [rig, data, wake]);
     useEffect(
         () => () => {
             far.dispose();
@@ -88,7 +127,7 @@ export function Nebula() {
 
     const farMesh = useRef<THREE.Mesh>(null);
     const nearMesh = useRef<THREE.Mesh>(null);
-    const live = useRef({ px: 0, py: 0, cur: 0, panelAt: -1, stacked: false });
+    const live = useRef({ panelAt: -1, stacked: false });
 
     useEffect(() => {
         const mq = window.matchMedia(STACKED);
@@ -135,27 +174,21 @@ export function Nebula() {
         }
         (rig.cloud.uniforms.uPanel.value as THREE.Vector4).copy(nebulaState.panel);
 
-        // Cursor: parallax (8 px near, 2 px far) and the local push of the flow; off under reduced motion and for touch.
-        const reduced = useExperience.getState().reducedMotion;
-        const on = pointer.active && !reduced;
-        const k = 1 - Math.exp(-Math.min(delta, 0.1) * 2.0);
-        L.px += ((on ? pointer.rawX : 0) - L.px) * k;
-        L.py += ((on ? pointer.rawY : 0) - L.py) * k;
-        L.cur += ((on ? 1 : 0) - L.cur) * k;
-        (rig.cloud.uniforms.uCur.value as THREE.Vector4).set(
-            framing.cx + (pointer.rawX * framing.wd) / 2,
-            framing.cy - (pointer.rawY * framing.hd) / 2,
-            L.cur,
-            0,
-        );
+        // 4B-R2: the cursor acts on the matter near it only (no parallax: the layers never move with it). aboutCursor.on is 0 under reduced
+        // motion, for touch, during transitions and the collapse.
+        stepWake(wake, delta);
+        const W = NEBULA_WAKE;
+        const on = wake.any ? 1 : 0;
+        (near.uniforms.uWakeK.value as THREE.Vector4).set(W.swirl, W.push, W.brighten, on);
+        (far.uniforms.uWakeK.value as THREE.Vector4).set(W.swirl * W.farScale, W.push * W.farScale, W.brighten * W.farScale, on);
 
         rig.render(gl, aboutMotion.t, aboutMotion.step, { forceClouds: aboutMotion.frozen, glow: 0.22 * portraitState.formed });
 
-        // Place the two quads over the rectangle the passes covered, at their depths, shifted by the parallax.
-        const place = (mesh: THREE.Mesh | null, mat: THREE.ShaderMaterial, depth: number, shift: number) => {
+        // Place the two quads over the rectangle the passes covered, at their depths.
+        const place = (mesh: THREE.Mesh | null, mat: THREE.ShaderMaterial, depth: number) => {
             if (!mesh) return;
             const r = rig.rect;
-            const [x, y, z] = designToWorld(r.x + r.z / 2 + L.px * shift, r.y + r.w / 2 - L.py * shift, depth);
+            const [x, y, z] = designToWorld(r.x + r.z / 2, r.y + r.w / 2, depth);
             mesh.position.set(x, y, z);
             mesh.scale.set(r.z * PXU * depth, r.w * PXU * depth, 1);
             (mat.uniforms.uRect.value as THREE.Vector4).copy(r);
@@ -163,8 +196,8 @@ export function Nebula() {
             mat.uniforms.uHold.value = portraitState.formed;
             mat.uniforms.uBloom.value = rig.bloom;
         };
-        place(farMesh.current, far, ENVIRONMENT.depth.farNebula, 2);
-        place(nearMesh.current, near, ENVIRONMENT.depth.nearNebula, 8);
+        place(farMesh.current, far, ENVIRONMENT.depth.farNebula);
+        place(nearMesh.current, near, ENVIRONMENT.depth.nearNebula);
     }, -60);
 
     return (
