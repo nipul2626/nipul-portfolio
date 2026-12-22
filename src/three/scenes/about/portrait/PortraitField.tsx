@@ -3,13 +3,15 @@
 import { useEffect, useMemo, useRef } from "react";
 import { useFrame, useLoader, useThree } from "@react-three/fiber";
 import * as THREE from "three";
-import { FORMATION, PORTRAIT } from "@/config/about";
+import { FORMATION, PORTRAIT, PORTRAIT_REPEL } from "@/config/about";
 import { CENTRE, designToWorld, PXU } from "@/config/arrival";
-import { pointer, useExperience } from "@/state/experience";
 import { framing } from "@/three/scenes/arrival/interaction";
+import { reviewParams } from "@/three/scenes/arrival/review";
 import { viaAboutManager } from "../assets";
 import { aboutMotion } from "../clock";
-import { buildPortraitPoints, readPixels } from "./portraitPoints";
+import { buildPortraitPoints, readPixels, type Pixels } from "./portraitPoints";
+import { PortraitRepel } from "./repel";
+import { aboutCursor } from "../cursor";
 import { story } from "../transition/Storyboard";
 import { collapseUniforms, particleUniforms, windowOf } from "../collapse/dissolve";
 import { BODY_FRAGMENT, BODY_VERTEX, MATTER_FRAGMENT, MATTER_VERTEX, PORTRAIT_FRAGMENT, PORTRAIT_VERTEX } from "./portraitShaders";
@@ -29,8 +31,17 @@ function heroBlock(canvas: HTMLCanvasElement, out: THREE.Vector4) {
     out.set(framing.cx + (r.left - c.left - c.width / 2) * k, framing.cy + (r.top - c.top - c.height / 2) * k, r.width * k, r.height * k);
 }
 
-/** Face centre in design px (blueprint section 2). The cursor tilt and the breathing turn about it. */
+/** Face centre in design px (blueprint section 2). The breathing turns about it. */
 const FACE = { x: 387, y: 296 };
+
+/** The portrait's relief (design px toward the camera) under a design point, from the data picture's G; 0 off the picture. */
+function reliefAt(px: Pixels, x: number, y: number) {
+    const u = (x - PORTRAIT.origin[0]) / PORTRAIT.size[0];
+    const v = (y - PORTRAIT.origin[1]) / PORTRAIT.size[1];
+    if (!(u >= 0 && v >= 0 && u < 1 && v < 1)) return 0;
+    const i = (Math.floor(v * px.height) * px.width + Math.floor(u * px.width)) * 4;
+    return (px.data[i + 1] / 255) * PORTRAIT.relief;
+}
 
 /**
  * Shared state. The storyboard (4B-4) writes `formT` (formation time, s: points show once their matter has landed; 99 = formed), `fade`
@@ -49,7 +60,6 @@ export function PortraitField() {
     const [colour, data] = useLoader(THREE.TextureLoader, [PORTRAIT.colour, PORTRAIT.data], viaAboutManager);
     const quality = useAboutQuality();
     const gl = useThree((s) => s.gl);
-    const tilt = useRef<THREE.Group>(null);
 
     const textures = useMemo(() => {
         for (const t of [colour, data]) {
@@ -65,11 +75,20 @@ export function PortraitField() {
         return { colour, data };
     }, [colour, data]);
 
+    const dataPx = useMemo(() => readPixels(textures.data.image as HTMLImageElement), [textures]);
     const geometry = useMemo(() => {
-        const dataPx = readPixels(textures.data.image as HTMLImageElement);
         const colourPx = readPixels(textures.colour.image as HTMLImageElement);
         return buildPortraitPoints(dataPx, colourPx, PORTRAIT.points[quality], PORTRAIT.sparkle[quality]);
-    }, [textures, quality]);
+    }, [textures, dataPx, quality]);
+    // 4B-R1: every point's spring, on the GPU (base points first, then the sparkle layer's).
+    const repel = useMemo(() => new PortraitRepel([geometry.base, geometry.sparkle], textures.data), [geometry, textures]);
+    useEffect(() => {
+        if (reviewParams()) window.__repel = { measure: (x?: number, y?: number) => repel.measure(gl, x, y) };
+        return () => {
+            if (reviewParams()) delete window.__repel;
+            repel.dispose();
+        };
+    }, [repel, gl]);
 
     const uniforms = useMemo(() => {
         const d = PORTRAIT.depth;
@@ -91,6 +110,9 @@ export function PortraitField() {
             uFormT: { value: 99 },
             uFormFade: { value: 1 },
             uWin: { value: windowOf("portrait") },
+            uRepel: { value: null as THREE.Texture | null },
+            uRepelOn: { value: 0 },
+            uRepelLook: { value: new THREE.Vector3(PORTRAIT_REPEL.depthScale, PORTRAIT_REPEL.depthDim, PORTRAIT_REPEL.glow) },
         };
     }, [textures, quality]);
 
@@ -99,7 +121,13 @@ export function PortraitField() {
             new THREE.ShaderMaterial({
                 vertexShader: PORTRAIT_VERTEX,
                 fragmentShader: PORTRAIT_FRAGMENT,
-                uniforms: { ...uniforms, ...particleUniforms, uSparkle: { value: sparkle ? 1 : 0 }, uSurv: { value: new THREE.Vector3() } },
+                uniforms: {
+                    ...uniforms,
+                    ...particleUniforms,
+                    uSparkle: { value: sparkle ? 1 : 0 },
+                    uSurv: { value: new THREE.Vector3() },
+                    uRepelBase: { value: 0 },
+                },
                 transparent: true,
                 depthWrite: false,
                 blending: sparkle ? THREE.AdditiveBlending : THREE.NormalBlending,
@@ -157,9 +185,6 @@ export function PortraitField() {
         return g;
     }, []);
 
-    // The tilt turns about the face, at the portrait's depth.
-    const pivot = useMemo(() => new THREE.Vector3(...designToWorld(FACE.x, FACE.y, PORTRAIT.depth)), []);
-
     // The travellers are the first points of the base buffer: the matter pass draws them from the same attributes.
     const travellers = useMemo(() => {
         const g = new THREE.BufferGeometry();
@@ -175,6 +200,8 @@ export function PortraitField() {
         portraitState.travellers = geometry.travellers;
         portraitCollapse.material = materials.base;
         portraitCollapse.geometry = geometry.base;
+        materials.base.uniforms.uRepelBase.value = 0;
+        materials.sparkle.uniforms.uRepelBase.value = geometry.base.getAttribute("position").count;
         return () => {
             geometry.base.dispose();
             geometry.sparkle.dispose();
@@ -185,7 +212,6 @@ export function PortraitField() {
     useEffect(() => () => bodyPlane.dispose(), [bodyPlane]);
     useEffect(() => () => void [colour, data].forEach((t) => t.dispose()), [colour, data]);
 
-    const tiltState = useRef({ x: 0, y: 0 });
     const matterRef = useRef<THREE.Points>(null);
     const wasFlying = useRef(false);
     useFrame((state, delta) => {
@@ -211,27 +237,33 @@ export function PortraitField() {
         // Device px per design px on screen (the framing's window height in design px fills the drawing buffer's height).
         uniforms.uPx.value = (state.size.height * gl.getPixelRatio()) / framing.hd;
 
-        // Cursor tilt, at most 1.2 degrees, eased; off under reduced motion and for touch (touch never sets pointer.active).
-        const { reducedMotion } = useExperience.getState();
-        const live = pointer.active && !reducedMotion;
-        const max = THREE.MathUtils.degToRad(PORTRAIT.tilt);
-        const k = 1 - Math.exp(-Math.min(delta, 0.1) * 2.5);
-        const ts = tiltState.current;
-        ts.x += ((live ? -pointer.rawY * max : 0) - ts.x) * k;
-        ts.y += ((live ? pointer.rawX * max : 0) - ts.y) * k;
-        if (tilt.current) tilt.current.rotation.set(ts.x, ts.y, 0);
+        // 4B-R1: the cursor pushes the points it is near (the portrait itself never moves or turns with it). Only once the portrait has
+        // formed; the cursor's presence (aboutCursor.on) is already 0 under reduced motion, for touch, in transitions and the collapse.
+        const R = PORTRAIT_REPEL;
+        const c = aboutCursor;
+        const formed = portraitState.formT >= 98 && portraitState.fade >= 0.999 ? 1 : 0;
+        const force = c.on * formed * (1 + R.speedBoost * Math.min(1, c.speed / R.speedRef));
+        // The cursor in the portrait's own design px (on phones and portrait screens its group rises with the scroll).
+        const lx = c.x;
+        const ly = c.y + phoneStory.rise;
+        repel.step(gl, Math.min(delta, 0.1), lx, ly, reliefAt(dataPx, lx, ly) + R.lift, force);
+        uniforms.uRepelOn.value = repel.active ? 1 : 0;
+        uniforms.uRepel.value = repel.texture;
     }, -50);
 
     return (
-        <group position={pivot} name="about-portrait">
-            <group ref={tilt}>
-                <group position={[-pivot.x, -pivot.y, -pivot.z]}>
-                    <mesh name="about-portrait-body" geometry={bodyPlane} material={materials.body} renderOrder={10} frustumCulled={false} />
-                    <points name="about-portrait-base" geometry={geometry.base} material={materials.base} renderOrder={11} frustumCulled={false} />
-                    <points name="about-portrait-sparkle" geometry={geometry.sparkle} material={materials.sparkle} renderOrder={12} frustumCulled={false} />
-                    <points ref={matterRef} name="about-portrait-matter" geometry={travellers} material={materials.matter} renderOrder={13} frustumCulled={false} />
-                </group>
-            </group>
+        <group name="about-portrait">
+            <mesh name="about-portrait-body" geometry={bodyPlane} material={materials.body} renderOrder={10} frustumCulled={false} />
+            <points name="about-portrait-base" geometry={geometry.base} material={materials.base} renderOrder={11} frustumCulled={false} />
+            <points name="about-portrait-sparkle" geometry={geometry.sparkle} material={materials.sparkle} renderOrder={12} frustumCulled={false} />
+            <points ref={matterRef} name="about-portrait-matter" geometry={travellers} material={materials.matter} renderOrder={13} frustumCulled={false} />
         </group>
     );
+}
+
+declare global {
+    interface Window {
+        /** Review builds only: reads the repulsion's offsets back, for the tests. */
+        __repel?: { measure: (x?: number, y?: number) => ReturnType<PortraitRepel["measure"]> };
+    }
 }
