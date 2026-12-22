@@ -4,7 +4,7 @@
  * design-pixel rectangle a pass covers (x, y, width, height), y running down.
  */
 import { DISSOLVE_GLSL, SURFACE_EDGE_GLSL } from "../collapse/dissolve";
-import { FLOW_TARGETS } from "./nebulaGuides";
+import { FLOW_TARGETS, KNOTS } from "./nebulaGuides";
 
 /** Full-screen triangle pair for the offscreen passes. */
 export const FULL_VERTEX = /* glsl */ `
@@ -26,11 +26,35 @@ uniform sampler2D uPath, uLook;
 uniform float uSamples;
 vec4 guideAt(int k, float s){ float f=clamp(s,0.,1.)*(uSamples-1.); int i=int(floor(f)); int j=min(i+1,int(uSamples)-1);
   return mix(texelFetch(uPath,ivec2(i,k),0), texelFetch(uPath,ivec2(j,k),0), f-float(i)); }
-// 4B-R2: a guide's look (nebulaGuides.ts LOOK_TEXELS): three colour stops, core (rgb) + emerald share, params, layers.
+// A guide's look (nebulaGuides.ts LOOK_TEXELS): [hue x3, gold]; [heat x3, fibre]; [gain, speed, knots, length]; [group, far, near, strands].
 vec4 lookAt(int k, int i){ return texelFetch(uLook,ivec2(i,k),0); }
-vec3 guideColour(int k, float s){ s=clamp(s,0.,1.); return s<0.5 ? mix(lookAt(k,0).rgb,lookAt(k,1).rgb,s*2.) : mix(lookAt(k,1).rgb,lookAt(k,2).rgb,s*2.-1.); }
-const vec3 EMERALD_C=vec3(0.1,0.85,0.38);
+float stop3(vec4 v, float s){ s=clamp(s,0.,1.); return s<0.5 ? mix(v.x,v.y,s*2.) : mix(v.y,v.z,s*2.-1.); }
+float guideHue(int k, float s){ return stop3(lookAt(k,0),s); }
+float guideHeat(int k, float s){ return stop3(lookAt(k,1),s); }
 vec2 guideTangent(int k, float s){ float e=1./(uSamples-1.); vec2 d=guideAt(k,s+e).xy-guideAt(k,s-e).xy; return normalize(d+vec2(1e-5,0.)); }
+`;
+
+/**
+ * The plasma ramp (refinement 2): one colour language for clouds, filaments, knots and embers, after Arrival's strands (fxShaders `fireG`).
+ * `x` is brightness times heat: as it rises, fire goes deep crimson -> scarlet -> vermilion and molten orange -> amber and honey gold -> warm
+ * white; magenta goes wine -> magenta and fuchsia -> hot and raspberry pink -> soft pink-white; violet goes plum -> electric purple ->
+ * lavender-pink. `h` picks the family (0 fire, 0.5 magenta, 1 violet). `gold` (0..1) leans the fire toward honey gold. The result is a
+ * colour whose largest channel is about 1: multiply by the brightness.
+ */
+export const PLASMA = /* glsl */ `
+vec3 plasma(float h, float x, float gold){
+  float G=0.05+0.15*smoothstep(0.3,1.5,x)+0.33*smoothstep(1.2,3.0,x)+0.31*smoothstep(2.8,5.2,x);
+  G=mix(G,min(G*1.45+0.05,0.8),gold*smoothstep(0.5,1.6,x));
+  float B=0.022*(1.-smoothstep(0.15,0.9,x))+0.006+0.03*smoothstep(1.2,3.,x)+0.42*smoothstep(3.0,5.8,x);
+  vec3 fire=vec3(1.,G,B);
+  vec3 mag=mix(vec3(0.6,0.03,0.22), vec3(0.95,0.12,0.5), smoothstep(0.2,1.3,x));
+  mag=mix(mag, vec3(1.0,0.34,0.64), smoothstep(1.5,3.3,x));
+  mag=mix(mag, vec3(1.0,0.8,0.88), 0.55*smoothstep(3.3,6.,x));
+  vec3 vio=mix(vec3(0.26,0.035,0.34), vec3(0.5,0.11,0.9), smoothstep(0.2,1.3,x));
+  vio=mix(vio, vec3(0.8,0.52,1.0), 0.5*smoothstep(2.2,4.8,x));
+  vec3 c=mix(fire, mag, smoothstep(0.1,0.5,h));
+  return mix(c, vio, smoothstep(0.55,0.95,h));
+}
 `;
 
 /**
@@ -73,15 +97,17 @@ float keepAt(vec2 p){ if(uPanel.z<=0.) return 1.;
 
 /**
  * Clouds. Each texel looks up its nearest guides and draws each guide's cloud from (u along, vn across). uNear = 0 draws the far layer
- * (broad, soft, slower), 1 the near layer (fibrous, faster). 4B-R2: every guide's strand sways and curls slowly (incommensurate periods, so
- * nothing visibly loops), splits into fine sub-filaments that wander across each other (they part and merge), carries plasma threads, and
- * burns in knots that pulse with their own white-hot (or, rarely, emerald) core. Colour wanders along the guide's own three stops.
+ * (broad, soft, slower: the dark body of the nebula), 1 the near layer (fibrous, faster). Every guide's strand sways and curls slowly
+ * (incommensurate periods, so nothing visibly loops); its fibres run along the flow in long fine striations; fine sub-filaments wander
+ * across each other (they part and merge); plasma threads ride its core; knots pulse. Interiors stay dark and the edges luminous (Arrival's
+ * cloud chains: bright fibres over a dim billowing body). Colour comes from the plasma ramp: brightness x the guide's heat.
  * Output: linear light (rgb), not yet mapped.
  */
 export const CLOUD_FRAGMENT = /* glsl */ `
 precision highp float;
 ${NOISE}
 ${GUIDE}
+${PLASMA}
 ${READABILITY}
 uniform sampler2D uFlow[${FLOW_TARGETS}];
 uniform vec4 uRect, uArea; uniform float uTime, uNear, uGain;
@@ -89,9 +115,10 @@ varying vec2 vUv;
 float hh(float x){ return fract(sin(x*78.233)*43758.5453); }
 vec3 cloud(vec2 f, int k){
   if(abs(f.y) > 4.5) return vec3(0.);
-  vec4 K=lookAt(k,4), Ly=lookAt(k,5);
+  vec4 K=lookAt(k,2), Ly=lookAt(k,3);
   float layer = uNear<0.5 ? Ly.y : Ly.z;
   if(layer<=0.) return vec3(0.);
+  float fibre=lookAt(k,1).w, gold=lookAt(k,0).w;
   float L=K.w, u=f.x, vn=f.y, fk=float(k);
   float t=uTime;
   // different flow at different depths: the far layer drifts slower
@@ -103,27 +130,30 @@ vec3 cloud(vec2 f, int k){
   float eg=fbm(vec2(cu*1.6+fk*5.1, vn*0.6+t*0.004))-0.5;
   float curl=nz(vec2(cu*0.9+fk*2.9, t*0.011+fk))-0.5;
   float vne=vn+eg*1.1+curl*1.2*sin(cu*3.0+fk);
+  float a=abs(vne);
   float end=smoothstep(0.,50.,u)*(1.-smoothstep(L-60.,L,u));
   float w1=fbm(vec2(cu*0.8+fk*3.1, vn*0.5-t*0.006));
-  float cv=vn*(3.8+0.4*mod(fk,7.))+5.0*(w1-0.5);   // across-frequency kept in the original range for every guide
+  float cv=vn*(3.8+0.4*mod(fk,7.))+5.0*(w1-0.5);
   float fib=fbm(vec2(cu*1.7+fk*7.3, cv));
   float gap=fbm(vec2(cu*0.9+11.*fk, vn*0.7+t*0.004));
-  // colour: along the guide's three stops, the boundaries wandering with slow noise; the outer parts lean to the deeper first stop
+  // hue and heat along the guide's own stops, the boundaries wandering with slow noise; the outer parts run cooler (lower on the ramp)
   float sc=u/L+0.3*(nz(vec2(cu*0.6+fk*9.1, vn*0.25-t*0.003))-0.5);
-  vec3 col=guideColour(k, sc);
-  col=mix(col, lookAt(k,0).rgb, smoothstep(1.2,3.2,abs(vne))*0.35);
+  float hue=guideHue(k,sc), heat=guideHeat(k,sc)*(1.-0.4*smoothstep(1.0,3.0,a));
+  // luminous edges around a darker interior
+  float rim=smoothstep(0.25,0.95,a)*(1.-smoothstep(1.3,2.3,a));
   float dens; float hot=0.;
   if(uNear < 0.5){
     float env=exp(-vne*vne*0.75);
-    dens=env*mix(0.18,1.0,smoothstep(0.3,0.7,gap))*(0.35+0.65*smoothstep(0.25,0.8,fib))*0.3;
+    dens=env*mix(0.15,1.0,smoothstep(0.3,0.7,gap))*(0.3+0.7*smoothstep(0.25,0.8,fib))*(0.55+0.6*rim)*0.3;
   } else {
     float env=exp(-vne*vne*1.5);
-    float r=1.-abs(2.*nz(vec2(cu*2.6+fk*1.9-t*0.01, cv*1.9+4.))-1.);
-    float r2=1.-abs(2.*nz(vec2(cu*5.3+fk*3.1-t*0.016, cv*3.7+9.))-1.);
-    float strands=pow(r,8.0)+0.6*pow(r2,10.0);
+    // filaments along the flow: long fine striations (about 150 px along, a few px across), never a cellular web
+    float r=1.-abs(2.*nz(vec2(cu*0.9+fk*1.9-t*0.004, cv*1.9+4.))-1.);
+    float r2=1.-abs(2.*nz(vec2(cu*1.8+fk*3.1-t*0.007, cv*3.7+9.))-1.);
+    float strands=pow(r,10.0)+0.5*pow(r2,14.0);
     // sub-filaments: three fine threads whose paths across the strand wander at different rates, so they split, cross and merge
     float sub=0.;
-    for(int j=0;j<3;j++){ if(Ly.w<=0.) break;
+    for(int j=0;j<3;j++){ if(fibre<=0.) break;
       float fj=float(j);
       float o=(fj-1.)*1.05+0.95*sin(uu*0.0105*(1.+0.37*fj)+fk*3.1+fj*2.1+t*0.017)+0.7*(nz(vec2(uu*0.0042+fj*7.3,fk+fj))-0.5);
       float wd=0.07+0.09*nz(vec2(uu*0.006+fj*3.7,fk*1.3));
@@ -131,20 +161,20 @@ vec3 cloud(vec2 f, int k){
       sub+=exp(-dv*dv)*(0.35+0.65*nz(vec2(uu*0.019+fj*5.1,fk*2.7)));
     }
     // plasma: hair-thin bright threads riding the strand's core
-    float pl=pow(1.-abs(2.*nz(vec2(cu*6.5-t*0.03+fk, vne*2.3+fk*1.7))-1.),16.)*exp(-vne*vne*0.9);
-    dens=env*mix(0.08,1.0,smoothstep(0.38,0.66,gap))*(smoothstep(0.42,0.85,fib)*0.7+strands*0.8*mix(0.2,1.,Ly.w))+sub*exp(-vn*vn*0.25)*0.55*smoothstep(0.25,0.6,gap)*Ly.w;
-    hot=pl*0.8;
+    float pl=pow(1.-abs(2.*nz(vec2(cu*2.2-t*0.02+fk, vne*2.3+fk*1.7))-1.),18.)*exp(-vne*vne*0.9);
+    float body=smoothstep(0.42,0.85,fib)*0.3*(0.4+0.9*rim);
+    dens=env*mix(0.06,1.0,smoothstep(0.38,0.66,gap))*(body+strands*0.85*mix(0.2,1.,fibre))+sub*exp(-vn*vn*0.25)*0.5*smoothstep(0.25,0.6,gap)*fibre;
+    hot=pl;
   }
-  dens*=end*K.x*layer;
-  // knots: they pulse, each on its own rhythm; their core is the guide's white-hot colour or, rarely on teal, emerald
+  float g=end*K.x*layer;
+  dens*=g;
+  // knots: they pulse, each on its own rhythm, and burn up the ramp (gold-white in the fire, pink-white in the magenta)
   float kc=floor(cu*3.1+fk*2.7);
   float kn=smoothstep(0.66,0.86,nz(vec2(cu*3.1+fk*2.7,vn*1.3+3.)))*K.z*exp(-vne*vne*2.0);
   kn*=0.55+0.45*sin(t*(0.6+0.9*hh(kc+fk*13.))+hh(kc*3.+fk)*6.28);
-  vec4 C=lookAt(k,3);
-  vec3 core=hh(kc*7.1+fk*31.)<C.w ? EMERALD_C : C.rgb;
-  float burn=kn*(uNear>0.5?0.7:0.25)+hot*0.35;
-  col=mix(col, core*1.8, clamp(burn,0.,1.));
-  return col*dens*(1.+kn*2.0*uNear)+core*hot*end*K.x*layer*0.5;
+  float I=dens*(1.+kn*(uNear>0.5?2.0:0.6))+hot*0.3*g;
+  float x=(I*(uNear>0.5?2.4:4.0)+kn*1.4*uNear+hot*1.2)*heat;
+  return plasma(hue, x, gold)*I;
 }
 void main(){
   vec2 p = uRect.xy + vec2(vUv.x, 1.0 - vUv.y) * uRect.zw;
@@ -157,57 +187,134 @@ ${Array.from({ length: FLOW_TARGETS }, (_, i) => `  f=texture2D(uFlow[${i}],a); 
 }
 `;
 
-/** Ribbons: thin filaments along the guides, drawn additively into the light target. */
-export const RIBBON_VERTEX = /* glsl */ `
+/** How many luminous knots the strands know of (nebulaGuides.ts KNOTS). */
+export const KNOT_N = KNOTS.length;
+
+/**
+ * Strands (refinement 2, after Arrival's plasma strands): thin ribbons laid along the guides in bundles, drawn additively into the light
+ * target. Neighbouring strands share their meander (it depends on their offset across the bundle, not on their seed), so a bundle braids,
+ * pinches and splits as one; a few peel away from it and taper off (branches); many live for a while, fade and come back elsewhere, so the
+ * picture never repeats. Short curved spokes leave the knots. Light travels along each strand in pulses, clumps where the noise gathers it,
+ * and a pulse runs out of every knot through the strands around it.
+ * aRib: guide (or -1 - knot for a spoke), start and end fraction (spoke: angle, curl), offset across in px (spoke: length / radius).
+ * aSeg: fraction along the strand, side (-1 or 1), seed, width px. aMode: shape (0 both ends taper, 1 grows, 2 fades, 3 full), brightness,
+ * life period s (0 = always), duty.
+ */
+export const STRAND_VERTEX = /* glsl */ `
+${NOISE}
 ${GUIDE}
-attribute vec4 aRib;   // guide index, start fraction, end fraction, offset across (half-widths)
-attribute vec4 aSeg;   // fraction along the ribbon, side (-1 or 1), seed, width px
-uniform vec4 uRect; uniform float uTime;
-varying vec3 vCol; varying float vSide, vA;
+attribute vec4 aRib, aSeg, aMode;
+uniform vec4 uRect; uniform float uTime, uMinW;
+uniform vec4 uKnot[${KNOT_N}];
+varying float vV, vS, vI, vSeed, vH, vHeat, vGold; varying vec2 vRef;
+const float PI=3.14159265;
 void main(){
-  int k=int(aRib.x+0.5);
-  vec4 K=texelFetch(uLook,ivec2(2,k),0);
-  float s=aRib.y+aSeg.x*(aRib.z-aRib.y);
-  vec4 g=guideAt(k,s); vec2 tg=guideTangent(k,s); vec2 n=vec2(-tg.y,tg.x);
-  float per=11.+12.*fract(aSeg.z*7.13);
-  float amp=3.+5.*fract(aSeg.z*3.71);
-  // sway, plus a slow curl whose phase drifts (no two filaments of a guide keep step, so they part and cross)
-  float off=aRib.w*g.w + amp*sin(6.2832*uTime/per + s*9.0 + aSeg.z*6.28) + 6.*sin(s*23.+aSeg.z*40.)
-    + 9.*sin(s*13.+aSeg.z*17.+uTime*(0.05+0.04*fract(aSeg.z*9.7)));
-  vec2 p=g.xy+n*(off+aSeg.y*aSeg.w);
-  vec2 uv=(p-uRect.xy)/uRect.zw;
+  float q=aSeg.x, side=aSeg.y, seed=aSeg.z;
+  int mode=int(aMode.x+0.5);
+  float per=aMode.z; float alive=1.;
+  if(per>0.){ float x=uTime/per+fract(seed*0.731); float cyc=floor(x); float fr=x-cyc;
+    alive=smoothstep(0.,0.16,fr)*(1.-smoothstep(aMode.w-0.16,aMode.w,fr)); seed+=cyc*7.13; }
+  float sh= mode==0 ? sin(PI*q) : mode==1 ? pow(q,1.3)*(1.-0.35*q) : mode==2 ? pow(1.-q,1.3) : 1.;
+  vec2 P, N; float s=q, wk=1.; float I=aMode.y*alive;
+  if(aRib.x<-0.5){
+    vec4 Kn=uKnot[int(-aRib.x-0.5)];
+    float len=Kn.z*aRib.w;
+    float an=aRib.y+aRib.z*q+0.12*sin(uTime*0.3+seed);
+    vec2 dir=vec2(cos(an),sin(an));
+    P=Kn.xy+dir*len*q;
+    vec2 tg=normalize(dir*len+vec2(-dir.y,dir.x)*aRib.z*len*q+1e-4); N=vec2(-tg.y,tg.x);
+    vH=Kn.w; vHeat=1.5; vGold=step(0.5,fract(seed*0.37));
+    wk=1.-0.55*q; I*=1.-0.6*q;
+  } else {
+    int k=int(aRib.x+0.5); float fk=float(k);
+    s=mix(aRib.y,aRib.z,q);
+    vec4 g=guideAt(k,s); vec2 tg=guideTangent(k,s); N=vec2(-tg.y,tg.x);
+    float sp=0.6+0.8*fract(seed*0.33);
+    float lat=aRib.w;
+    float breathe=1.+0.14*sin(uTime*0.31+seed);
+    float mea=(noise3(vec3(s*2.3+fk*3.7, lat*0.03, uTime*0.05*sp))-0.5)*2.;
+    float pinch=0.5+0.85*noise3(vec3(s*1.9+fk*1.7+0.5, 0.31+0.002*seed, uTime*0.025));
+    float off=(lat*pinch+mea*(0.42*abs(lat)+6.))*sh*breathe;
+    float wob=1.+3.4*fract(seed*0.57);
+    off+=(noise3(vec3(s*7.5*(0.6+0.4*fract(seed*0.29)), seed*0.13, uTime*0.11*sp))-0.5)*2.*wob*0.8*sin(PI*q);
+    P=g.xy+N*off;
+    vH=guideHue(k,s)+(fract(seed*0.91)-0.5)*0.14; vHeat=guideHeat(k,s); vGold=step(1.-lookAt(k,0).w, fract(seed*0.371));
+    I*=lookAt(k,2).x*smoothstep(0.,0.03,s)*(1.-smoothstep(0.97,1.,s));
+  }
+  float tp=pow(max(sin(PI*q),0.),0.7);
+  float wd=aSeg.w*wk*tp*(1.+0.22*sin(18.85*s+seed+uTime*0.4));
+  float wdEff=max(wd,uMinW*tp); float widen=wd/max(wdEff,1e-4);
+  vec2 pos=P+N*side*0.5*wdEff;
+  vec2 uv=(pos-uRect.xy)/uRect.zw;
   gl_Position=vec4(uv.x*2.-1., 1.-uv.y*2., 0., 1.);
-  vec4 C=lookAt(k,3);
-  // colour along the guide's own stops; one filament in six burns toward its core colour
-  vCol=guideColour(k, s+0.12*sin(s*7.+aSeg.z*20.))*K.x;
-  vCol=mix(vCol, C.rgb*K.x, fract(aSeg.z*5.31)<0.16 ? 0.55 : 0.);
-  float taper=sin(3.14159*aSeg.x);
-  float endFade=smoothstep(0.,0.04,s)*(1.-smoothstep(0.96,1.,s));
-  // light runs along the filament at the guide's flow speed, and bright grains travel along it
-  float run=0.6+0.4*sin(g.z*0.045-uTime*K.y*0.6+aSeg.z*17.);
-  float grain=pow(0.5+0.5*sin(g.z*0.021-uTime*K.y*2.6+aSeg.z*31.),28.)*1.6;
-  // thick ribbons are soft and dim; fine filaments bright
-  float thick=smoothstep(4.,10.,aSeg.w);
-  vA=taper*taper*endFade*(run+grain*(1.-thick))*mix(1.,0.32,thick)*lookAt(k,5).z;
-  vSide=aSeg.y;
+  vV=side; vS=s; vSeed=seed; vRef=pos; vI=I*(0.35+0.65*tp)*widen;
 }
 `;
-export const RIBBON_FRAGMENT = /* glsl */ `
-varying vec3 vCol; varying float vSide, vA;
-uniform float uGain;
-void main(){ float a=exp(-vSide*vSide*2.2)*vA; gl_FragColor=vec4(vCol*a*uGain,1.); }
+export const STRAND_FRAGMENT = /* glsl */ `
+${NOISE}
+${PLASMA}
+uniform float uTime, uGain, uProfK, uPulseK, uHeatK;
+uniform vec4 uKnot[${KNOT_N}]; uniform vec4 uKnotP[${KNOT_N}];
+varying float vV, vS, vI, vSeed, vH, vHeat, vGold; varying vec2 vRef;
+void main(){
+  float prof=exp(-vV*vV*uProfK);
+  float k1=2.2+1.3*fract(vSeed*0.137), k2=3.9+2.1*fract(vSeed*0.291), sp1=0.16+0.12*fract(vSeed*0.419), sp2=0.1+0.1*fract(vSeed*0.571);
+  // light running along the strand, two trains at different speeds and directions
+  float p1=pow(0.5+0.5*cos(6.2832*(vS*k1-uTime*sp1+fract(vSeed*0.77))),3.0);
+  float p2=pow(0.5+0.5*cos(6.2832*(vS*k2+uTime*sp2*0.7+fract(vSeed*0.33))),4.0);
+  float flick=0.9+0.1*sin(uTime*1.9+vS*13.+vSeed);
+  // the energy gathers in clumps that drift slowly
+  float cl=0.06+4.4*pow(fbm(vRef*0.019+vec2(0.,uTime*0.006)),3.0); cl*=0.55+0.9*pow(nz(vRef*0.075+vec2(5.,-uTime*0.01)),1.4);
+  float I=vI*(0.42+0.95*p1+0.5*p2)*flick*cl;
+  // pulses leaving the luminous knots and travelling outward through the strands around them
+  float pk=0.;
+  for(int k=0;k<${KNOT_N};k++){ vec4 Kn=uKnot[k], Kp=uKnotP[k]; float d=length(vRef-Kn.xy); if(d>Kp.z) continue;
+    float fr=fract(uTime/Kp.x+Kp.y); pk+=exp(-pow((d-fr*Kp.z)/22.,2.))*(1.-fr)*(1.-fr); }
+  I*=1.+uPulseK*pk;
+  gl_FragColor=vec4(plasma(vH, I*vHeat*uHeatK, vGold)*I*prof*uGain,1.);
+}
 `;
 
-/** Embers: points that flow along the guides, rise and fade (2 to 6 s lives, 20 to 60 px of rise). */
+/** Luminous knots: a small glow each (instanced), its light structured by slow angular noise and flickering on its own rhythm. */
+export const KNOT_VERTEX = /* glsl */ `
+attribute vec4 iK;   // x, y, radius, brightness
+attribute vec2 iH;   // hue, seed
+uniform vec4 uRect; uniform float uTime;
+varying vec2 vQ; varying float vB, vHue, vSeed;
+void main(){
+  vQ=position.xy; vec2 p=iK.xy+position.xy*iK.z*2.2;
+  vec2 uv=(p-uRect.xy)/uRect.zw; gl_Position=vec4(uv.x*2.-1., 1.-uv.y*2., 0., 1.);
+  vB=iK.w*(0.8+0.2*sin(uTime*(0.9+0.35*mod(iK.x,3.))+iK.x)); vHue=iH.x; vSeed=iH.y;
+}
+`;
+export const KNOT_FRAGMENT = /* glsl */ `
+${NOISE}
+${PLASMA}
+uniform float uTime, uGain;
+varying vec2 vQ; varying float vB, vHue, vSeed;
+void main(){
+  float r=length(vQ); float an=atan(vQ.y,vQ.x);
+  float st=0.55+0.45*fbm(vec2(an*2.2+uTime*0.04+vSeed, r*1.5));
+  float g=exp(-r*r*5.1)*st*(1.-smoothstep(0.85,1.,r));
+  float I=g*vB;
+  gl_FragColor=vec4(plasma(vHue, 1.2+5.0*I, 0.6)*I*uGain,1.);
+}
+`;
+
+/**
+ * Embers: sparks that flow along the guides, rise and fade (2 to 6 s lives, 20 to 60 px of rise). They are born hot (amber, gold, hot pink)
+ * and cool as they rise (scarlet, crimson, wine).
+ */
 export const EMBER_VERTEX = /* glsl */ `
 ${GUIDE}
+${PLASMA}
 attribute vec4 aEmber;   // guide index, start fraction, offset across (half-widths), seed
 uniform vec4 uRect; uniform float uTime, uTexPx, uSize;
 varying vec3 vCol; varying float vA;
 float h1(float x){ return fract(sin(x*91.345)*47453.5453); }
 void main(){
   int k=int(aEmber.x+0.5);
-  vec4 K=texelFetch(uLook,ivec2(2,k),0);
+  vec4 K=lookAt(k,2);
   float seed=aEmber.w;
   float life=2.+4.*h1(seed);
   float ph=uTime/life+seed*13.7; float cyc=floor(ph); ph=fract(ph);
@@ -218,11 +325,9 @@ void main(){
   vec2 p=g.xy+n*off+vec2(sin(ph*6.28+seed*9.)*4., -rise);
   vec2 uv=(p-uRect.xy)/uRect.zw;
   gl_Position=vec4(uv.x*2.-1., 1.-uv.y*2., 0., 1.);
-  vec4 C=lookAt(k,3);
-  // embers glow toward their guide's core colour; on the teal connections a few burn emerald
-  vCol=mix(guideColour(k,s), C.rgb, 0.4);
-  if(h1(seed+9.3)<C.w*0.5) vCol=EMERALD_C;
-  vA=sin(3.14159*ph)*(0.35+0.65*h1(seed+5.))*K.x*max(lookAt(k,5).z,0.3);
+  float x=guideHeat(k,s)*(0.8+2.6*h1(seed+2.))*(1.-0.65*ph);
+  vCol=plasma(guideHue(k,s), x, lookAt(k,0).w);
+  vA=sin(3.14159*ph)*(0.35+0.65*h1(seed+5.))*K.x*max(lookAt(k,3).z,0.3);
   gl_PointSize=max(1.0, uSize*(0.6+0.9*h1(seed+7.))*uTexPx);
 }
 `;
@@ -285,9 +390,15 @@ uniform float uHold;  // 0..1 the portrait formed: the hold-back follows it (4B-
 uniform float uLayerDepth;
 uniform vec2 uWin;   // 4B-5: the layer's collapse window
 // 4B-R2: the cursor's wake (Nebula.tsx): up to ${WAKE} recent places (x, y, strength, radius) in design px. Near each the matter swirls
-// and is pushed aside, and brightens; nothing past 2.5 radii of any of them changes. uWakeK = (swirl px, push px, brighten, on).
+// and is pushed aside, and brightens; nothing past 2.5 radii of any of them changes. uWakeK = (swirl px, push px, brighten, -).
 uniform vec4 uWake[${WAKE}];
 uniform vec4 uWakeK;
+// Refinement 2: only the live places, newest first (uWakeN of them), and the box they can reach (x0, y0, x1, y1): outside it nothing is
+// computed at all.
+uniform int uWakeN;
+uniform vec4 uWakeBox;
+// Refinement 2: the planet (x, y, radius, design px): the nebula in front of its disc fades away, so the disc and its limb stay clear.
+uniform vec3 uDisc;
 ${READABILITY}
 ${DISSOLVE_GLSL}
 ${SURFACE_EDGE_GLSL}
@@ -295,8 +406,8 @@ varying vec2 vUv;
 vec2 wake(vec2 p, out float lift){
   vec2 d=vec2(0.); lift=0.;
   for(int i=0;i<${WAKE};i++){
+    if(i>=uWakeN) break;
     vec4 c=uWake[i];
-    if(c.z<=0.) continue;
     vec2 q=p-c.xy; float r2=dot(q,q)/(c.w*c.w);
     if(r2>6.25) continue;
     float g=exp(-r2)*c.z;
@@ -309,7 +420,7 @@ void main(){
   vec2 p=uRect.xy+vec2(vUv.x,1.-vUv.y)*uRect.zw;
   // the matter here is what was a little upstream of the cursor's swirl (the layer itself never moves)
   vec2 uv=vUv; float lift=0.;
-  if(uWakeK.w>0.){ vec2 d=wake(p,lift); uv-=vec2(d.x,-d.y)/uRect.zw; }
+  if(uWakeN>0 && p.x>uWakeBox.x && p.y>uWakeBox.y && p.x<uWakeBox.z && p.y<uWakeBox.w){ vec2 d=wake(p,lift); uv-=vec2(d.x,-d.y)/uRect.zw; }
   vec3 light=texture2D(uCloud,uv).rgb;
   if(uNear>0.5){
     // filaments, embers and bloom, held back over the text as the clouds are
@@ -325,10 +436,12 @@ void main(){
   vec2 ds=dissolveEdge(birthAt(vec3(p,uLayerDepth), uWin, outsideIn(p)));
   float lum=max(light.r,max(light.g,light.b));
   light=light*ds.x+EMBER*ds.y*ds.x*min(lum*3.,1.)*0.8;
+  // the planet's disc stays clear: the nebula in front of it fades to a trace inside the limb
+  if(uDisc.z>0.){ float dd=length(p-uDisc.xy)-uDisc.z; light*=mix(0.06,1.,smoothstep(-6.,uDisc.z*0.07,dd)); }
   light*=uExposure;
   float peak=max(light.r,max(light.g,light.b));
   vec3 col=light*((1.-exp(-peak))/max(peak,1e-4));
-  col=mix(col,vec3(1.),0.3*smoothstep(2.5,7.,peak));
+  col=mix(col,vec3(1.,0.93,0.82),0.25*smoothstep(3.,8.,peak));
   col=pow(max(col,0.),vec3(1./2.2));
   gl_FragColor=vec4(col*uOpacity,1.);
 }
