@@ -9,3 +9,11 @@ export const CHAPTER_SCENES: Partial<Record<ChapterId, ComponentType>> = {
     arrival: lazy(() => import("./scenes/arrival/ArrivalScene")),
     about: lazy(() => import("./scenes/about/AboutScene")),
 };
+
+/**
+ * Phase 4C perf: chapters prepared ahead of their first transition (built and compiled while the visitor is still elsewhere). The
+ * director mounts a chapter's preparer once the opening is done, and a transition into that chapter waits for it (state/experience.ts).
+ */
+export const CHAPTER_PREPARE: Partial<Record<ChapterId, ComponentType>> = {
+    about: lazy(() => import("./scenes/about/prepare/AboutPrepare")),
+};
