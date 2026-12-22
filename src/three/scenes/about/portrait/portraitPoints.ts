@@ -17,7 +17,7 @@ export interface PortraitPoints {
     travellers: number;
 }
 
-interface Pixels {
+export interface Pixels {
     width: number;
     height: number;
     data: Uint8ClampedArray;
