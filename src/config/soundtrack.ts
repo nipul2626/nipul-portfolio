@@ -84,6 +84,16 @@ export const SOUNDTRACK = {
      * over `returnFade`.
      */
     score: { bedFade: 2.5, themeAt: 12.5, themeFade: 2.5, skipFade: 0.8, themeSkipFade: 1.2, reducedFade: 0.8, returnFade: 1.2 },
+    /**
+     * 4C perf: a stall of the page while the score plays (a long main-thread task or a long GPU-process task: no frame is drawn, but the
+     * audio runs on). A gap between two frames of more than `gap` s and more than `factor` times the page's usual frame gap, after which
+     * the score is more than `ahead` s ahead of the picture, is a stall. A dropped frame or two is not, and neither is a page that is
+     * simply slow (its usual gap is long too): the picture follows the score as before. A suspended context is not either: its clock
+     * stops with the picture. After a stall the picture catches up with the score instead of jumping: at 1 + (how far behind) / `window`
+     * times real time, never less than 1 + `minExtra` (so the last part of the gap closes quickly too) and never more than `maxRate`.
+     * The score is never moved.
+     */
+    stall: { gap: 0.25, factor: 4, ahead: 0.12, window: 1.0, minExtra: 0.5, maxRate: 3 },
 
     text: {
         on: "Sound on",
