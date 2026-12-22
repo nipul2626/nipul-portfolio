@@ -43,6 +43,23 @@ const target = (w: number, h: number, type: THREE.TextureDataType = THREE.HalfFl
 };
 
 /**
+ * 4C perf: the flow bake's array target. Exactly the format of `target()` (half float RGBA, no depth, no mipmaps, linear filtering,
+ * clamped, no colour space), with FLOW_TARGETS layers; each bake pass renders one layer.
+ */
+function flowTarget() {
+    const rt = new THREE.WebGLArrayRenderTarget(1, 1, FLOW_TARGETS, {
+        type: THREE.HalfFloatType,
+        format: THREE.RGBAFormat,
+        depthBuffer: false,
+        generateMipmaps: false,
+        minFilter: THREE.LinearFilter,
+        magFilter: THREE.LinearFilter,
+    });
+    rt.texture.colorSpace = THREE.NoColorSpace;
+    return rt;
+}
+
+/**
  * Strands (refinement 2, after Arrival's strand list): per guide, by its weight in the near layer, fine strands spread across its width in
  * bundles (80%), some wider ones (20%), and branches that peel away from the bundle and taper off; plus a few short spokes at every knot.
  * Most fine strands live for 6 to 18 s at a time and come back elsewhere. `count` is the number of guide strands.
@@ -178,6 +195,24 @@ export interface PortraitLight {
     size: readonly [number, number];
 }
 
+const PASS = { depthTest: false, depthWrite: false } as const;
+const ADDITIVE = { transparent: true, blending: THREE.AdditiveBlending, depthTest: false, depthWrite: false } as const;
+/**
+ * 4C perf: every offscreen pass's material options (shaders and states; the uniforms are the rig's own). Shared with the program warm-up
+ * (prepare/programs.ts), so the programs compiled ahead of the transition are exactly the ones these passes draw with. All of them draw
+ * into render targets.
+ */
+export const RIG_MATERIALS: Record<"bake" | "cloud" | "strands" | "knots" | "embers" | "glow" | "down" | "up", THREE.ShaderMaterialParameters> = {
+    bake: { vertexShader: FULL_VERTEX, fragmentShader: BAKE_FRAGMENT, ...PASS },
+    cloud: { vertexShader: FULL_VERTEX, fragmentShader: CLOUD_FRAGMENT, ...PASS },
+    strands: { vertexShader: STRAND_VERTEX, fragmentShader: STRAND_FRAGMENT, ...ADDITIVE },
+    knots: { vertexShader: KNOT_VERTEX, fragmentShader: KNOT_FRAGMENT, ...ADDITIVE },
+    embers: { vertexShader: EMBER_VERTEX, fragmentShader: EMBER_FRAGMENT, ...ADDITIVE },
+    glow: { vertexShader: FULL_VERTEX, fragmentShader: GLOW_FRAGMENT, ...ADDITIVE },
+    down: { vertexShader: FULL_VERTEX, fragmentShader: DOWN_FRAGMENT, ...PASS },
+    up: { vertexShader: FULL_VERTEX, fragmentShader: UP_FRAGMENT, ...PASS },
+};
+
 /**
  * The nebula's offscreen work: the one-off flow bake, the two cloud layers (alternating, 15 times a second), and every frame the light
  * target (strands, knots, embers, portrait glow) with its down-up bloom. Shown by Nebula.tsx on quads at the layers' depths.
@@ -185,7 +220,8 @@ export interface PortraitLight {
 export class NebulaRig {
     readonly noise = noiseLattice();
     readonly guides = guideTextures();
-    readonly flow = Array.from({ length: FLOW_TARGETS }, () => target(1, 1));
+    /** The flow bake: one array target, layer i holding guides 2i and 2i+1 (4C perf; before: FLOW_TARGETS separate targets, same format). */
+    readonly flow = flowTarget();
     readonly far = target(1, 1);
     readonly near = target(1, 1);
     readonly light = target(1, 1);
@@ -223,20 +259,17 @@ export class NebulaRig {
         const area = ENVIRONMENT.area;
         const areaV = new THREE.Vector4(area.x, area.y, area.width, area.height);
         this.bake = new THREE.ShaderMaterial({
-            vertexShader: FULL_VERTEX,
-            fragmentShader: BAKE_FRAGMENT,
+            ...RIG_MATERIALS.bake,
             uniforms: { ...this.guideUniforms, uRect: { value: areaV }, uCount: { value: this.guides.count }, uPair: { value: 0 } },
-            depthTest: false,
-            depthWrite: false,
         });
         const R = ENVIRONMENT.readability;
         this.cloud = new THREE.ShaderMaterial({
-            vertexShader: FULL_VERTEX,
-            fragmentShader: CLOUD_FRAGMENT,
+            ...RIG_MATERIALS.cloud,
             uniforms: {
                 ...this.guideUniforms,
                 uNoise: { value: this.noise },
-                uFlow: { value: this.flow.map((f) => f.texture) },
+                uFlow: { value: this.flow.texture },
+                uGuides: { value: FLOW_TARGETS * 2 },
                 uRect: { value: this.rect },
                 uArea: { value: areaV },
                 uTime: { value: 0 },
@@ -246,14 +279,11 @@ export class NebulaRig {
                 uPanelKeep: { value: R.far },
                 uPanelFall: { value: R.falloff },
             },
-            depthTest: false,
-            depthWrite: false,
         });
         this.quad = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), this.cloud);
         this.quad.frustumCulled = false;
         this.scene.add(this.quad);
 
-        const additive = { transparent: true, blending: THREE.AdditiveBlending, depthTest: false, depthWrite: false } as const;
         const S = ENVIRONMENT.strands;
         // Every knot sends a pulse out through the strands around it every 3.5 to 7 s (its own period and phase).
         const knotU = KNOTS.map(([x, y, , , h]) => new THREE.Vector4(x, y, 0, h));
@@ -262,8 +292,7 @@ export class NebulaRig {
         this.strands = new THREE.Mesh(
             strandGeometry(S.count[tier], S.segments, rand),
             new THREE.ShaderMaterial({
-                vertexShader: STRAND_VERTEX,
-                fragmentShader: STRAND_FRAGMENT,
+                ...RIG_MATERIALS.strands,
                 uniforms: {
                     ...this.guideUniforms,
                     uNoise: { value: this.noise },
@@ -277,32 +306,26 @@ export class NebulaRig {
                     uPulseK: { value: S.pulse },
                     uHeatK: { value: S.heat },
                 },
-                ...additive,
             }),
         );
         this.knots = new THREE.Mesh(
             knotGeometry(),
             new THREE.ShaderMaterial({
-                vertexShader: KNOT_VERTEX,
-                fragmentShader: KNOT_FRAGMENT,
+                ...RIG_MATERIALS.knots,
                 uniforms: { uNoise: { value: this.noise }, uRect: { value: this.rect }, uTime: { value: 0 }, uGain: { value: S.knotGain } },
-                ...additive,
             }),
         );
         this.embers = new THREE.Points(
             emberGeometry(ENVIRONMENT.embers[tier], rand),
             new THREE.ShaderMaterial({
-                vertexShader: EMBER_VERTEX,
-                fragmentShader: EMBER_FRAGMENT,
+                ...RIG_MATERIALS.embers,
                 uniforms: { ...this.guideUniforms, uRect: { value: this.rect }, uTime: { value: 0 }, uTexPx: { value: 1 }, uSize: { value: 2.0 }, uGain: { value: 0.42 } },
-                ...additive,
             }),
         );
         this.glow = new THREE.Mesh(
             new THREE.PlaneGeometry(2, 2),
             new THREE.ShaderMaterial({
-                vertexShader: FULL_VERTEX,
-                fragmentShader: GLOW_FRAGMENT,
+                ...RIG_MATERIALS.glow,
                 uniforms: {
                     uColour: { value: portrait?.colour ?? null },
                     uData: { value: portrait?.data ?? null },
@@ -311,7 +334,6 @@ export class NebulaRig {
                     uSize: { value: new THREE.Vector2(...(portrait?.size ?? [1, 1])) },
                     uGain: { value: 0 },
                 },
-                ...additive,
             }),
         );
         for (const o of [this.strands, this.knots, this.embers, this.glow]) {
@@ -321,18 +343,12 @@ export class NebulaRig {
         this.glow.visible = Boolean(portrait);
 
         this.down = new THREE.ShaderMaterial({
-            vertexShader: FULL_VERTEX,
-            fragmentShader: DOWN_FRAGMENT,
+            ...RIG_MATERIALS.down,
             uniforms: { uSrc: { value: null }, uTexel: { value: new THREE.Vector2() } },
-            depthTest: false,
-            depthWrite: false,
         });
         this.up = new THREE.ShaderMaterial({
-            vertexShader: FULL_VERTEX,
-            fragmentShader: UP_FRAGMENT,
+            ...RIG_MATERIALS.up,
             uniforms: { uSrc: { value: null }, uAdd: { value: null }, uTexel: { value: new THREE.Vector2() }, uAddK: { value: 1 } },
-            depthTest: false,
-            depthWrite: false,
         });
         for (let i = 0; i < ENVIRONMENT.bloomLevels; i++) {
             this.levels.push(target(1, 1));
@@ -362,13 +378,13 @@ export class NebulaRig {
             const a = ENVIRONMENT.area;
             const bw = Math.round(a.width * bakeTexPx);
             const bh = Math.round(a.height * bakeTexPx);
-            for (const rt of this.flow) rt.setSize(bw, bh);
+            this.flow.setSize(bw, bh, FLOW_TARGETS);
         }
     }
 
-    private pass(gl: THREE.WebGLRenderer, material: THREE.Material, out: THREE.WebGLRenderTarget) {
+    private pass(gl: THREE.WebGLRenderer, material: THREE.Material, out: THREE.WebGLRenderTarget, layer = 0) {
         this.quad.material = material;
-        gl.setRenderTarget(out);
+        gl.setRenderTarget(out, layer);
         gl.render(this.scene, this.camera);
     }
 
@@ -386,9 +402,9 @@ export class NebulaRig {
         const autoClear = gl.autoClear;
         gl.autoClear = true;
         if (!this.baked) {
-            for (let i = 0; i < this.flow.length; i++) {
+            for (let i = 0; i < FLOW_TARGETS; i++) {
                 this.bake.uniforms.uPair.value = i;
-                this.pass(gl, this.bake, this.flow[i]);
+                this.pass(gl, this.bake, this.flow, i);
             }
             this.baked = true;
         }
@@ -450,7 +466,7 @@ export class NebulaRig {
     }
 
     dispose() {
-        for (const rt of [...this.flow, this.far, this.near, this.light, ...this.levels, ...this.ups]) rt.dispose();
+        for (const rt of [this.flow, this.far, this.near, this.light, ...this.levels, ...this.ups]) rt.dispose();
         this.noise.dispose();
         this.guides.path.dispose();
         this.guides.look.dispose();
