@@ -221,8 +221,9 @@
 }
 
 /*
- * Milestone 4B-1 only: while Arrival is leaving, its hero steps back so the panel can come in. Milestone 4B-4 replaces this with the
- * storyboard's hero-text dissolve.
+ * While Arrival is leaving, its hero steps back. 4C: in the full transformation the text matter (transition/TextMatter.tsx) holds the
+ * hero visible and masks it away letter by letter as its letters become matter (inline styles, which win over this rule); this plain
+ * fade remains for reduced motion and for a page without WebGL.
  */
 .intro-root[data-leaving="arrival"] .hero,
 .intro-root[data-leaving="arrival"] .scroll-hint { opacity: 0; transition: opacity 0.45s ease-in; }
