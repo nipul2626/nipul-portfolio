@@ -201,18 +201,20 @@ const premultiplied = {
     blendDstAlpha: THREE.OneMinusSrcAlphaFactor,
 } as const;
 
+/**
+ * 4C perf: the copies' material options (shaders and states; the uniforms are each copy's own). Shared with the program warm-up
+ * (prepare/programs.ts), so the programs compiled ahead of the transition are exactly the ones drawn here. A probe is opaque or not
+ * (`transparent` is set per probe; it does not change the program).
+ */
+export const COPY_MATERIALS: Record<"probe" | "flat" | "behind" | "front", THREE.ShaderMaterialParameters> = {
+    probe: { vertexShader: FULLSCREEN_VERT, fragmentShader: "void main() { gl_FragColor = vec4(0.0); }", depthTest: false, depthWrite: false, colorWrite: false },
+    flat: { vertexShader: FULLSCREEN_VERT, fragmentShader: FLAT_FRAG, ...premultiplied },
+    behind: { vertexShader: FULLSCREEN_VERT, fragmentShader: BEHIND_FRAG, ...premultiplied },
+    front: { vertexShader: FULLSCREEN_VERT, fragmentShader: FRONT_FRAG, ...premultiplied },
+};
+
 function invisible(order: number, opaque: boolean, geometry: THREE.BufferGeometry, name: string) {
-    const m = new THREE.Mesh(
-        geometry,
-        new THREE.ShaderMaterial({
-            vertexShader: FULLSCREEN_VERT,
-            fragmentShader: "void main() { gl_FragColor = vec4(0.0); }",
-            transparent: !opaque,
-            depthTest: false,
-            depthWrite: false,
-            colorWrite: false,
-        }),
-    );
+    const m = new THREE.Mesh(geometry, new THREE.ShaderMaterial({ ...COPY_MATERIALS.probe, transparent: !opaque }));
     m.frustumCulled = false;
     m.renderOrder = order;
     m.name = name;
@@ -311,14 +313,14 @@ export function createArrivalCopies(): ArrivalCopies {
     const res = new THREE.Vector2(1, 1);
     const flat = (alpha: number) => ({ uCopy: { value: tex.full as THREE.Texture }, uRes: { value: res }, uAlpha: { value: alpha } });
     const overlayUniforms = flat(1);
-    const overlay = new THREE.Mesh(tri, new THREE.ShaderMaterial({ uniforms: overlayUniforms, vertexShader: FULLSCREEN_VERT, fragmentShader: FLAT_FRAG, ...premultiplied }));
+    const overlay = new THREE.Mesh(tri, new THREE.ShaderMaterial({ ...COPY_MATERIALS.flat, uniforms: overlayUniforms }));
     overlay.frustumCulled = false;
     overlay.renderOrder = 9000;
     overlay.name = "about-copy-overlay";
     overlay.visible = false;
     overlay.raycast = () => {};
     const veilUniforms = flat(0);
-    const veil = new THREE.Mesh(tri, new THREE.ShaderMaterial({ uniforms: veilUniforms, vertexShader: FULLSCREEN_VERT, fragmentShader: FLAT_FRAG, ...premultiplied }));
+    const veil = new THREE.Mesh(tri, new THREE.ShaderMaterial({ ...COPY_MATERIALS.flat, uniforms: veilUniforms }));
     veil.frustumCulled = false;
     veil.renderOrder = 9500;
     veil.name = "about-copy-veil";
@@ -340,7 +342,7 @@ export function createArrivalCopies(): ArrivalCopies {
         uZoom: { value: 1 },
         uAlpha: { value: 1 },
     };
-    const behind = new THREE.Mesh(tri, new THREE.ShaderMaterial({ uniforms: behindUniforms, vertexShader: FULLSCREEN_VERT, fragmentShader: BEHIND_FRAG, ...premultiplied }));
+    const behind = new THREE.Mesh(tri, new THREE.ShaderMaterial({ ...COPY_MATERIALS.behind, uniforms: behindUniforms }));
     behind.frustumCulled = false;
     behind.renderOrder = -45;
     behind.name = "about-copy-behind";
@@ -354,7 +356,7 @@ export function createArrivalCopies(): ArrivalCopies {
         uFace: { value: new THREE.Vector2(387, 296) },
         uRest: { value: new THREE.Vector2(1, 1) },
     };
-    const front = new THREE.Mesh(tri, new THREE.ShaderMaterial({ uniforms: frontUniforms, vertexShader: FULLSCREEN_VERT, fragmentShader: FRONT_FRAG, ...premultiplied }));
+    const front = new THREE.Mesh(tri, new THREE.ShaderMaterial({ ...COPY_MATERIALS.front, uniforms: frontUniforms }));
     front.frustumCulled = false;
     front.renderOrder = 6;
     front.name = "about-copy-front";
