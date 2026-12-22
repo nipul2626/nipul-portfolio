@@ -1,7 +1,6 @@
 "use client";
 
-import { lazy, Suspense, useLayoutEffect, useMemo, useRef, type ReactNode } from "react";
-import type * as THREE from "three";
+import { lazy, Suspense, useLayoutEffect, useMemo, type ReactNode } from "react";
 import { aboutCollapse } from "@/config/about";
 import { holdChapter, releaseChapter } from "@/three/chapterGroups";
 import { SceneBoundary } from "@/three/SceneBoundary";
@@ -13,8 +12,6 @@ import { AboutPlanet } from "./env/AboutPlanet";
 import { Ground } from "./env/Ground";
 import { Sky } from "./env/Sky";
 import { Storyboard } from "./transition/Storyboard";
-import { PhoneStory } from "./phoneStory";
-import { AboutPerf, aboutPerf } from "./perf";
 
 /** 4B-5: the collapse, loaded only behind its development switch (?aboutCollapse=1). */
 const Collapse = lazy(() => import("./collapse/Collapse"));
@@ -55,11 +52,8 @@ function Layer({ name, children }: { name: string; children: ReactNode }) {
  * The About chapter's world (Phase 4). Layers are added back to front, each a separate component, as in Arrival.
  * 4B-1: clock and framing over the director's dark background. 4B-2: the portrait. 4B-3: the environment (sky, planet, ground, nebula).
  * 4B-4: the storyboard between Arrival and About (transition/Storyboard.tsx). 4B-5: the collapse into the black hole, development only.
- * 4B-6: the phone story (the portrait and the ridges answer the content's scrolling) and About's own tier (quality.ts).
  */
 export default function AboutScene() {
-    const portrait = useRef<THREE.Group>(null);
-    const ground = useRef<THREE.Group>(null);
     return (
         <group name="about">
             <AboutClock />
@@ -69,21 +63,15 @@ export default function AboutScene() {
             <Layer name="planet">
                 <AboutPlanet />
             </Layer>
-            <group ref={ground} name="about-ground-story">
-                <Layer name="ground">
-                    <Ground />
-                </Layer>
-            </group>
+            <Layer name="ground">
+                <Ground />
+            </Layer>
             <Layer name="nebula">
                 <Nebula />
             </Layer>
-            <group ref={portrait} name="about-portrait-story">
-                <Layer name="portrait">
-                    <PortraitField />
-                </Layer>
-            </group>
-            <PhoneStory portrait={portrait} ground={ground} />
-            {aboutPerf() && <AboutPerf />}
+            <Layer name="portrait">
+                <PortraitField />
+            </Layer>
             {aboutCollapse() && (
                 <SceneBoundary fallback={null}>
                     <Suspense fallback={null}>
