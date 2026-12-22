@@ -5,10 +5,10 @@ import { useFrame, useThree } from "@react-three/fiber";
 import * as THREE from "three";
 import { COLLAPSE, ENVIRONMENT } from "@/config/about";
 import { PXU } from "@/config/arrival";
+import { useExperience } from "@/state/experience";
 import { framing } from "@/three/scenes/arrival/interaction";
 import { aboutMotion } from "../clock";
 import { PARTICLE_GLSL, particleUniforms, windowOf } from "../collapse/dissolve";
-import { useAboutQuality } from "../quality";
 
 function mulberry32(seed: number) {
     let a = seed >>> 0;
@@ -108,7 +108,7 @@ export const skyLayers: { material: THREE.ShaderMaterial; count: number; window:
 export function Sky() {
     const gl = useThree((s) => s.gl);
     const size = useThree((s) => s.size);
-    const quality = useAboutQuality();
+    const quality = useExperience((s) => s.quality);
 
     const layers = useMemo(() => {
         const area = ENVIRONMENT.area;
