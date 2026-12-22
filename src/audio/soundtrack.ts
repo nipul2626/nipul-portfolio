@@ -7,7 +7,8 @@
  * Rules (config/soundtrack.ts has the numbers):
  *  - The context is created or resumed only inside a user action: ENTER, ENTER NOW or the sound control (`unlock`). Nothing plays before.
  *  - ENTER with sound: the opening cue starts `startLead` after the press, on the audio clock, and the opening's picture counts from that
- *    same moment (`openingClock`). The bed follows at 24.4 s. With reduced motion: the release cue, then the bed on the first bar after it.
+ *    same moment (`openingClock`). The bed (4C: Arrival's anticipation theme) follows at 22.4 s. With reduced motion: the release cue,
+ *    then the bed on the first bar after it.
  *  - SOUND ON during the opening (P4): the score joins in step at the next beat, up to bar 9 (16.4 s); later, the bed at the next bar.
  *    Never the climax, or its tail, out of context.
  *  - SOUND OFF: the master fades over 0.3 s. During the opening the cues keep running silently (the picture keeps its clock), so SOUND
@@ -18,11 +19,17 @@
  *  - Anything that fails (no Web Audio, a missing or undecodable file, a context the browser will not start) leaves the visit silent and
  *    working. Audio is never essential: it never holds the boot, ENTER, or the picture for longer than a short grace period.
  *
+ * Phase 4C, chapter music (the section "chapters" below): Arrival to About plays its own score, which is the transition's clock while it
+ * plays (`transition.follow`: the picture follows the audio, so the two never drift); Arrival's theme gives way under its opening and
+ * About's theme enters as it resolves. A skip, SOUND ON or OFF, a hidden tab and reduced motion are handled there; nothing restarts
+ * on a re-render or a remount, because no component owns any of it.
+ *
  * The approved files play unaltered at unity gain. The safety clipper is bit-transparent below -1 dBFS (the masters peak at -1.5 dBTP);
  * it only rounds off a sum of two cues that could pass full scale, and it adds no latency (a compressor would add both delay and gain).
  */
-import { SOUNDTRACK, type CueId } from "@/config/soundtrack";
-import { useExperience, type IntroKind } from "@/state/experience";
+import { SOUNDTRACK, type CueFile, type CueId } from "@/config/soundtrack";
+import { isChapterReady } from "@/config/chapters";
+import { transition, useExperience, type IntroKind } from "@/state/experience";
 import { audioFileEnded, expectAudioFile } from "@/state/loadProgress";
 
 const S = SOUNDTRACK;
@@ -292,7 +299,7 @@ function markUnavailable() {
 }
 
 function suspendIfSilent() {
-    if (!ctx || useExperience.getState().audioAvailable || voices.opening || voices.release || voices.bed) return;
+    if (!ctx || useExperience.getState().audioAvailable || Object.values(voices).some(Boolean)) return;
     if (ctx.state === "running") void ctx.suspend().catch(() => undefined);
 }
 
@@ -384,13 +391,18 @@ interface Voice {
     at: number;
 }
 
-const voices: Record<CueId, Voice | null> = { opening: null, release: null, bed: null };
+const voices: Record<CueId, Voice | null> = { opening: null, release: null, bed: null, transition: null, about: null };
 /** The context time at which the bed's loop position 0 is (or would be) playing, so a later start keeps its phase. */
 let bedPhase = Number.NaN;
 /** A bed waiting for its file. */
 let bedPlan: { at: number } | null = null;
 
-function play(cue: CueId, at: number, offset: number, fadeIn: number): Voice | null {
+/**
+ * Plays a cue from context time `at` at file position `offset` (joined late, it starts where it would be by now). A cue joined part-way
+ * fades in over `fadeIn`; with `always`, it fades in even from its start (4C: About's theme). A looping cue (4C: `loopStart`) plays from
+ * 0 once, then repeats its loop region.
+ */
+function play(cue: CueId, at: number, offset: number, fadeIn: number, always = false): Voice | null {
     const buffer = buffers[cue];
     if (!ctx || !bus || !buffer) return null;
     stopVoice(cue);
@@ -398,15 +410,17 @@ function play(cue: CueId, at: number, offset: number, fadeIn: number): Voice | n
     const src = ctx.createBufferSource();
     src.buffer = buffer;
     let from = offset + (when - at);
-    if (cue === "bed") {
+    const file: CueFile = S.files[cue];
+    if (file.loopStart !== undefined) {
+        const loopStart = Math.min(file.loopStart, buffer.duration - 1);
         src.loop = true;
-        src.loopStart = 0;
+        src.loopStart = loopStart;
         src.loopEnd = buffer.duration;
-        from = ((from % buffer.duration) + buffer.duration) % buffer.duration;
+        if (from >= buffer.duration) from = loopStart + ((from - loopStart) % (buffer.duration - loopStart));
     } else if (from >= buffer.duration) return null;
     const gain = ctx.createGain();
-    const level = S.files[cue].gain;
-    if (fadeIn > 0 && from > EPS) {
+    const level = file.gain;
+    if (fadeIn > 0 && (from > EPS || always)) {
         gain.gain.setValueAtTime(0, when);
         gain.gain.linearRampToValueAtTime(level, when + fadeIn);
     } else gain.gain.value = level;
@@ -447,9 +461,7 @@ function stopVoice(cue: CueId, at = 0, fade = 0) {
 }
 
 function stopAll(fade = 0) {
-    stopVoice("opening", 0, fade);
-    stopVoice("release", 0, fade);
-    stopVoice("bed", 0, fade);
+    for (const cue of Object.keys(voices) as CueId[]) stopVoice(cue, 0, fade);
     bedPlan = null;
 }
 
@@ -480,7 +492,7 @@ function rampMaster(target: number, at: number, seconds: number) {
  * The bed from context time `at`. If it has a phase (it played before, or the opening planned it for 24.4 s and it arrives late), it
  * keeps that phase; otherwise it starts from its beginning. Waits for its file if needed.
  */
-function startBed(at: number) {
+function startBed(at: number, fade: number = S.joinFade) {
     if (!ctx) return;
     if (!buffers.bed) {
         bedPlan = { at };
@@ -491,7 +503,7 @@ function startBed(at: number) {
     // A bed that starts before its planned entry (P4, after bar 9) starts from its beginning.
     if (!Number.isFinite(bedPhase) || at < bedPhase - EPS) bedPhase = at;
     const offset = at - bedPhase;
-    play("bed", at, offset, offset > EPS ? S.joinFade : 0);
+    play("bed", at, offset, offset > EPS ? fade : 0);
 }
 
 /** The bed's file has arrived: start it where it was planned, or, if that moment has passed, on the next bar in its phase. */
@@ -608,6 +620,9 @@ function applySoundOn(nowMs: number) {
         rampMaster(1, origin + beat, S.toggleFade);
         return;
     }
+    // 4C: in About, or on the way there, About's music instead of Arrival's.
+    if (aboutMusicOn()) return;
+    stopVoice("about", 0, S.toggleFade);
     const at = origin + nextBar(schedulable());
     const bed = voices.bed;
     if (bed && bed.at > at + EPS) stopVoice("bed");
@@ -652,18 +667,192 @@ export function setSoundEnabled(on: boolean) {
     whenRunning(() => applySoundOn(performance.now()), S.resumeGraceSeconds);
 }
 
-// ---------------------------------------------------------------- chapters
+// ---------------------------------------------------------------- chapters (Phase 4C)
 
-/** The music of a chapter. Every chapter keeps the Arrival bed (config/soundtrack.ts), so changing chapters never restarts it. */
+/** The music of a chapter at rest (config/soundtrack.ts `scenes`). */
 export function sceneCue(chapter: keyof typeof S.scenes): CueId {
     return S.scenes[chapter];
 }
 
-// The bed is fetched after the reveal (when the visitor is on Arrival), whether or not sound is on, so SOUND ON is immediate later.
+/**
+ * The Arrival-to-About score while it plays: the context time of the score's time 0 (= the transition clock's 0), whether it is in step
+ * with the picture, whether a skip has handed over, and until when (performance.now()) the picture may wait for it to be heard.
+ */
+let chapterScore: { origin: number; synced: boolean; skipped: boolean; holdUntil: number } | null = null;
+
+function scoreTransition(): boolean {
+    const s = useExperience.getState();
+    return s.from === "arrival" && s.to === "about" && !s.reducedMotion && transition.follow === followScore;
+}
+
+/** About's theme from context time `at` (if it is already playing or planned, it is kept). */
+function startTheme(at: number, fade: number) {
+    if (!ctx || voices.about) return;
+    if (!buffers.about) {
+        void load("about").then(() => {
+            if (ctx && wanted() && !voices.about && useExperience.getState().to === "about") startTheme(ctx.currentTime + S.scheduleLead, fade);
+        });
+        return;
+    }
+    play("about", at, 0, fade, true);
+}
+
+/**
+ * Starts the score at transition time `elapsed` and anchors the shared clock to it: at the start of the transition (its first sound
+ * `startLead` from now), or joining it part-way (SOUND ON, or after the audio was interrupted). Arrival's theme gives way under it, and
+ * About's theme is planned at `themeAt` on its clock. False if the score cannot play now (not decoded yet, or past its end).
+ */
+function startScore(elapsed: number): boolean {
+    if (!ctx || !buffers.transition) {
+        void load("transition");
+        return false;
+    }
+    const at = ctx.currentTime + S.startLead;
+    const late = elapsed > EPS;
+    // At the start the picture waits for the first sound; joining part-way the picture never waits: the score enters where the picture
+    // will be by then.
+    const offset = late ? elapsed + S.startLead : 0;
+    const origin = at - offset;
+    stopVoice("transition");
+    if (!play("transition", at, offset, late ? S.joinFade : 0, late)) {
+        chapterScore = null;
+        return false;
+    }
+    chapterScore = { origin, synced: true, skipped: false, holdUntil: performance.now() + (S.startLead + S.startGraceSeconds) * 1000 };
+    if (voices.bed) stopVoice("bed", at, late ? S.toggleFade : S.score.bedFade);
+    bedPlan = null;
+    const themeAt = origin + S.score.themeAt;
+    if (voices.about && voices.about.at > ctx.currentTime + S.scheduleLead) stopVoice("about");
+    if (!voices.about) {
+        if (buffers.about) play("about", Math.max(themeAt, ctx.currentTime + S.scheduleLead), Math.max(0, ctx.currentTime + S.scheduleLead - themeAt), S.score.themeFade, true);
+        else void load("about");
+    }
+    return true;
+}
+
+/** The score is not heard any more (SOUND OFF, sound unavailable): it stops, and the picture keeps its own clock from here. */
+function dropScore(fade: number) {
+    if (!chapterScore) return;
+    chapterScore = null;
+    stopVoice("transition", 0, fade);
+    if (voices.about && ctx && voices.about.at > ctx.currentTime) stopVoice("about");
+}
+
+/** A skip: the score fades out and About's theme comes in at once (unless it is already playing). */
+function skipScore() {
+    if (!ctx || !chapterScore) return;
+    chapterScore.skipped = true;
+    const now = ctx.currentTime + S.scheduleLead;
+    stopVoice("transition", now, S.score.skipFade);
+    if (voices.bed) stopVoice("bed", now, S.score.skipFade);
+    if (voices.about && voices.about.at > now) stopVoice("about");
+    startTheme(now, S.score.themeSkipFade);
+}
+
+/**
+ * The transition clock while Arrival becomes About (state/experience.ts `transition.follow`; the director calls it every frame with its
+ * own capped step). With sound, it is the score's audio clock, as heard (output latency included): the picture waits for the score's
+ * first sound (at most a short grace), and if the audio stalls (a hidden tab, the system taking the output) the picture holds with it,
+ * then goes on by itself and the score is put back in step when the audio returns. Without sound, or during a skip, it is the frame clock.
+ * It never runs backwards.
+ */
+function followScore(elapsed: number, step: number): number {
+    if (!ctx || !wanted()) {
+        dropScore(S.toggleFade);
+        return elapsed + step;
+    }
+    if (transition.rush > 1) {
+        if (chapterScore && !chapterScore.skipped) skipScore();
+        else if (!chapterScore && !voices.about) startTheme(ctx.currentTime + S.scheduleLead, S.score.themeSkipFade);
+        return elapsed + step;
+    }
+    const nowMs = performance.now();
+    if (ctx.state !== "running") {
+        if (chapterScore && nowMs < Math.max(chapterScore.holdUntil, holdUntil)) return elapsed;
+        if (chapterScore) chapterScore.synced = false;
+        return elapsed + step;
+    }
+    if ((!chapterScore || !chapterScore.synced) && !startScore(elapsed)) return elapsed + step;
+    const heard = heardNow(nowMs) - chapterScore!.origin;
+    if (heard < elapsed) return nowMs < chapterScore!.holdUntil ? elapsed : elapsed + step;
+    return heard;
+}
+
+/** SOUND ON in About, or on the way there: the score (in step with the picture) or About's theme. False: Arrival's music applies. */
+function aboutMusicOn(): boolean {
+    if (!ctx) return false;
+    const { to } = useExperience.getState();
+    const now = ctx.currentTime + S.scheduleLead;
+    if (scoreTransition()) {
+        // The picture's clock goes on; the score joins it at this point on its next frame (followScore -> startScore).
+        if (chapterScore) chapterScore.synced = false;
+        rampMaster(1, now, S.toggleFade);
+        return true;
+    }
+    if (to !== "about") return false;
+    stopVoice("bed", now, S.toggleFade);
+    startTheme(now, S.score.themeFade);
+    rampMaster(1, now, S.toggleFade);
+    return true;
+}
+
+/** A chapter transition starts (the store's `to` changes). */
+function chapterTransitionStarts(from: string, to: string, reduced: boolean) {
+    dropScore(S.toggleFade);
+    transition.follow = null;
+    if (from === "arrival" && to === "about" && !reduced) {
+        // The picture follows the score from its first frame; the score itself starts on that frame (followScore).
+        transition.follow = followScore;
+        void load("transition");
+        void load("about");
+        return;
+    }
+    if (!ctx || !wanted()) return;
+    const now = ctx.currentTime + S.scheduleLead;
+    if (to === "about") {
+        // Reduced motion: the two themes cross-fade with the picture.
+        stopVoice("bed", now, S.score.reducedFade);
+        stopVoice("transition", now, S.score.reducedFade);
+        startTheme(now, S.score.reducedFade);
+    } else if (from === "about") {
+        // Back to Arrival: Arrival's theme returns at its own phase (it never restarts).
+        stopVoice("about", now, S.score.returnFade);
+        stopVoice("transition", now, S.score.returnFade);
+        bedPlan = null;
+        if (!voices.bed) startBed(now, S.score.returnFade);
+    }
+}
+
+/** A chapter transition has settled. The score's resolving tail plays on; the chapter's own music is made sure of. */
+function chapterSettled(to: string) {
+    transition.follow = null;
+    chapterScore = null;
+    if (!ctx || !wanted() || opening().running) return;
+    const now = ctx.currentTime + S.scheduleLead;
+    if (to === "about") {
+        // (Only if the score never played: otherwise Arrival's theme has gone already.)
+        if (voices.bed) stopVoice("bed", now, S.score.returnFade);
+        startTheme(now, S.score.themeFade);
+    }
+    else if (!voices.bed && !bedPlan && Number.isFinite(origin)) startBed(now, S.score.returnFade);
+}
+
 if (typeof window !== "undefined") {
+    // The bed is fetched after the reveal (when the visitor is on Arrival), whether or not sound is on, so SOUND ON is immediate later.
+    // 4C: where About can be reached, its score and theme are fetched then too.
     useExperience.subscribe((state, previous) => {
         if (state.intro === previous.intro || !(state.intro === "reveal" || state.intro === "done")) return;
-        if (state.audioAvailable && audioCtor()) void load(sceneCue(state.to));
+        if (!state.audioAvailable || !audioCtor()) return;
+        void load(sceneCue(state.to));
+        if (isChapterReady("about")) {
+            void load("transition");
+            void load("about");
+        }
+    });
+    useExperience.subscribe((state, previous) => {
+        if (state.from === previous.from && state.to === previous.to) return;
+        if (state.from !== state.to) chapterTransitionStarts(state.from, state.to, state.reducedMotion);
+        else chapterSettled(state.to);
     });
 }
 
