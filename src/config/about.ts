@@ -133,14 +133,56 @@ export const PORTRAIT = {
     sparkle: { high: 15_000, medium: 10_000, low: 7_000 },
     /** Sprite diameter in design px; low tier and phones get larger sprites so coverage holds with fewer points. */
     sprite: { high: 2.0, medium: 2.4, low: 2.9 },
-    /** Cursor tilt, at most, in degrees. Off under reduced motion and for touch. */
-    tilt: 1.2,
     /** The dissolve band (data R below this) drifts outward and renews itself. */
     band: 0.55,
     bandCycle: [6, 14] as const,
     /** About's soft dark body behind the head, so the far nebula does not show through the face. */
     bodyAlpha: 0.7,
 } as const;
+
+/**
+ * Refinement 4B-R1/R2: how About reads the cursor (three/scenes/about/cursor.tsx). The world never moves with it (no camera, layer or
+ * framing parallax); only the portrait's points and the nebula's matter answer it, locally. `easeIn`/`easeOut`: rates (1/s) at which the
+ * cursor's presence builds and lets go; `speedEase`: smoothing of its speed.
+ */
+export const CURSOR = { easeIn: 5, easeOut: 2.2, speedEase: 6 } as const;
+
+/**
+ * Refinement 4B-R1: the cursor's repulsion of the portrait's points (portrait/repel.ts). Distances in design px, z toward the camera.
+ * The force is a Gaussian about the cursor, `strength` px/s^2 at its centre for a point of mass 1, exactly zero past `cut` radii; a damped
+ * spring (`stiffness` rad/s, `damping` ratio) brings every point back to its own reference position. A cursor held still opens a soft
+ * hollow, its points thinning from about 17 px (the heaviest grains) to 30 px (the lightest), not an empty hole; points never move further than `maxOffset`. The cursor floats `lift` px in front of the relief under it, so points are
+ * pushed outward and, by `depthPush` of that, back into depth; `depthScale` is how far that depth shows, `depthDim` and `glow` how it reads.
+ */
+export const PORTRAIT_REPEL = {
+    radius: 60,
+    strength: 1500,
+    cut: 1.6,
+    maxOffset: 40,
+    lift: 12,
+    depthPush: 0.35,
+    jitter: 8,
+    stiffness: 6.5,
+    damping: 0.72,
+    mass: [0.6, 1.8] as const,
+    /** A moving cursor pushes harder, up to (1 + speedBoost) at `speedRef` design px/s and above. */
+    speedBoost: 0.5,
+    speedRef: 900,
+    depthScale: 2.5,
+    depthDim: 0.22,
+    glow: 0.1,
+    /** Longest spring step (s), and how long after the force ends the simulation keeps running before it rests. */
+    maxStep: 1 / 30,
+    idleAfter: 2.5,
+} as const;
+
+/**
+ * Refinement 4B-R2: the nebula's answer to the cursor (Nebula.tsx). The cursor leaves a short wake of places; near each, the matter swirls
+ * (`swirl` px at most), is pushed aside (`push` px) and brightens (`brighten`, a share of its own light), more for a moving cursor; each
+ * place fades over `life` s, so the effect builds and dissipates smoothly. Nothing past 2.5 radii changes. The far layer answers at
+ * `farScale` of the near layer. A new place is kept every `spacing` design px of movement.
+ */
+export const NEBULA_WAKE = { swirl: 16, push: 6, brighten: 0.55, radius: [70, 115] as const, life: 0.75, spacing: 22, farScale: 0.3, speedRef: 700 } as const;
 
 /**
  * About's view window on screens narrower than 16:9 (desktop uses Arrival's window unchanged). On phones the view pans to the face
@@ -270,13 +312,13 @@ export const PHONE_STORY = { portraitRise: 0.35, riseUntil: 0.6, dim: 0.3, dimUn
  */
 export const ENVIRONMENT = {
     depth: { stars: 1900, farNebula: 1750, planet: 1650, distant: 1150, nearNebula: 824, dust: [1000, 700, 430], mid: 720, near: 380, hero: 220 },
-    /** Design-pixel area the layers are built over: the drawn area plus a margin for the pointer parallax. */
+    /** Design-pixel area the layers are built over: the drawn area plus a margin (the layers never move with the cursor). */
     area: { x: -260, y: -140, width: 1900, height: 1130 },
     /** Offscreen passes are drawn at this fraction of the screen's resolution. */
     nebulaScale: { high: 0.5, medium: 0.5, low: 0.34 },
     /** Clouds refresh this many times a second (far and near layers alternate). They move under 2 px/s, so this is not visible. */
     cloudHz: 15,
-    ribbons: { high: 120, medium: 90, low: 56 },
+    ribbons: { high: 200, medium: 140, low: 80 },
     ribbonSegments: 64,
     embers: { high: 25000, medium: 17000, low: 9000 },
     dust: { high: 6000, medium: 4200, low: 2400 },
@@ -311,7 +353,7 @@ export const RIDGES = {
         {
             name: "distant",
             depth: 1150,
-            grid: { high: [257, 49], medium: [193, 37], low: [129, 25] },
+            grid: { high: [385, 49], medium: [289, 37], low: [193, 25] },
             crest: [[-260, 688], [0, 684], [180, 690], [330, 672], [420, 690], [560, 694], [700, 686], [860, 690], [980, 676], [1100, 686], [1240, 680], [1376, 690], [1640, 686]],
             rough: 26,
             haze: 0.62,
@@ -337,7 +379,25 @@ export const RIDGES = {
     bottom: 1000,
     /** No crest rises above `y` between x0 and x1 (the content column ends about y 668 at 1376 x 768): the ridges stay clear of the text. */
     clear: { x0: 600, x1: 1200, y: 680 },
-    /** Glowing cracks pulse between 70 and 100% on 9 to 17 s cycles. */
+    /**
+     * 4B-R3: strata (per strip: distant, mid, near): the slope steps forward in ledges every `period` design px, `depth` px deep, their
+     * lines tilted by `tilt` and warped by up to `warp` px.
+     */
+    strata: { period: [12, 18, 26], depth: [5, 8, 12], tilt: [0.02, -0.03, 0.04], warp: 14 },
+    /**
+     * 4B-R3: the ridges' surface detail is the rock of Arrival's own baked terrain picture (read only, the same loaded texture): its rocky
+     * part `rect` (uv x0, y0, x1, y1), tiled with mirroring, `scale` picture px per design px on each strip (distant, mid, near: farther is
+     * finer), and how strongly its brightness tilts the lighting (`bump`).
+     */
+    terrain: { rect: [0.6, 0.3, 1.0, 1.0] as const, scale: [3.0, 2.0, 1.25] as const },
+    bump: 6,
+    /** 4B-R3: the rock scans repeat every this many design px on the ridges (a second layer at 0.37 of it). */
+    texturePeriod: 170,
+    /** 4B-R3: depth (design px) of the big rock masses on each strip (distant, mid, near). */
+    masses: [30, 55, 80],
+    /** 4B-R3: baked self-shadowing: the side lights' slope (rise per px across) and how far a ledge's shadow reaches, design px. */
+    shadow: { tan: 0.32, reach: 60 },
+    /** Glowing cracks pulse between 80 and 100% on 9 to 17 s cycles (4B-R3: only deep in the crevices, and far fainter). */
     crackPeriod: [9, 17],
 } as const;
 
