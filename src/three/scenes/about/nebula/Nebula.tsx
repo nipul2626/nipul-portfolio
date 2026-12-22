@@ -13,6 +13,7 @@ import { collapseUniforms, windowOf } from "../collapse/dissolve";
 import { portraitState } from "../portrait/PortraitField";
 import { NebulaRig } from "./nebulaRig";
 import { COMPOSE_FRAGMENT, QUAD_VERTEX } from "./nebulaShaders";
+import { useAboutQuality } from "../quality";
 
 /** Margin (design px) the offscreen passes draw around the visible window, for the parallax and the cursor's push. */
 const MARGIN = 24;
@@ -31,7 +32,7 @@ export const nebulaView = { rig: null as NebulaRig | null };
 export function Nebula() {
     const gl = useThree((s) => s.gl);
     const size = useThree((s) => s.size);
-    const quality = useExperience((s) => s.quality);
+    const quality = useAboutQuality();
     const [colour, data] = useLoader(THREE.TextureLoader, [PORTRAIT.colour, PORTRAIT.data], viaAboutManager);
 
     const rig = useMemo(
