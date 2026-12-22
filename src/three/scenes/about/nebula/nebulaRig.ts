@@ -1,6 +1,6 @@
 import * as THREE from "three";
 import { ENVIRONMENT } from "@/config/about";
-import { GUIDES, GUIDE_SAMPLES, guideTextures, noiseLattice } from "./nebulaGuides";
+import { FLOW_TARGETS, GUIDES, GUIDE_SAMPLES, guideTextures, noiseLattice } from "./nebulaGuides";
 import {
     BAKE_FRAGMENT,
     CLOUD_FRAGMENT,
@@ -40,14 +40,17 @@ const target = (w: number, h: number, type: THREE.TextureDataType = THREE.HalfFl
     return rt;
 };
 
-/** Ribbons: 64 segments each, two vertices per segment, laid along a share of one guide. */
+/**
+ * Ribbons: 64 segments each, two vertices per segment, laid along a share of one guide. Most are fine filaments; one in five is a thick,
+ * soft ribbon (4B-R2).
+ */
 function ribbonGeometry(count: number, segments: number, rand: () => number) {
     const verts = count * (segments + 1) * 2;
     const rib = new Float32Array(verts * 4);
     const seg = new Float32Array(verts * 4);
     const index: number[] = [];
-    // Guides get ribbons by their weight in the picture (bright fire more, dim clouds none).
-    const weights = GUIDES.map((g) => (g.group === "rightCloud" ? 0 : g.gain * (g.group === "leftFire" ? 1.4 : 1)));
+    // Guides get ribbons by their weight in the picture's near layer (bright fire more, dim clouds none).
+    const weights = GUIDES.map((g) => (g.group === "rightCloud" ? 0 : g.gain * g.near * (g.group === "leftFire" ? 1.3 : 1)));
     const total = weights.reduce((a, b) => a + b, 0);
     let v = 0;
     for (let r = 0; r < count; r++) {
@@ -58,7 +61,7 @@ function ribbonGeometry(count: number, segments: number, rand: () => number) {
         const s0 = rand() * (1 - len);
         const across = (rand() * 2 - 1) * 0.9;
         const seed = rand();
-        const width = 1.8 + rand() * 2.6;
+        const width = rand() < 0.2 ? 6 + rand() * 7 : 0.9 + rand() * 3.2;
         for (let i = 0; i <= segments; i++) {
             for (const side of [-1, 1]) {
                 rib.set([k, s0, s0 + len, across], v * 4);
@@ -83,7 +86,7 @@ function ribbonGeometry(count: number, segments: number, rand: () => number) {
 
 function emberGeometry(count: number, rand: () => number) {
     const e = new Float32Array(count * 4);
-    const weights = GUIDES.map((g) => g.gain * (g.group === "rightCloud" ? 0.15 : 1) * (0.4 + g.knots));
+    const weights = GUIDES.map((g) => g.gain * Math.max(g.near, 0.3) * (g.group === "rightCloud" ? 0.15 : 1) * (0.4 + g.knots));
     const total = weights.reduce((a, b) => a + b, 0);
     for (let i = 0; i < count; i++) {
         let pick = rand() * total;
@@ -113,7 +116,7 @@ export interface PortraitLight {
 export class NebulaRig {
     readonly noise = noiseLattice();
     readonly guides = guideTextures();
-    readonly flow = Array.from({ length: 7 }, () => target(1, 1));
+    readonly flow = Array.from({ length: FLOW_TARGETS }, () => target(1, 1));
     readonly far = target(1, 1);
     readonly near = target(1, 1);
     readonly light = target(1, 1);
@@ -168,7 +171,6 @@ export class NebulaRig {
                 uTime: { value: 0 },
                 uNear: { value: 0 },
                 uGain: { value: 1 },
-                uCur: { value: new THREE.Vector4(0, 0, 0, 0) },
                 uPanel: { value: new THREE.Vector4(0, 0, 0, 0) },
                 uPanelKeep: { value: R.far },
                 uPanelFall: { value: R.falloff },
