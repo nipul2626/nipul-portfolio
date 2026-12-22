@@ -17,6 +17,8 @@ export const aboutMotion = {
     rate: 1,
     /** Review aid (?aboutTime=<seconds>): a frozen clock. Normal visitors never set it. */
     frozen: false,
+    /** The last step the clock advanced by (s), for layers that integrate a rate (the planet's angle). */
+    step: 0,
 };
 
 declare global {
@@ -50,7 +52,8 @@ export function AboutClock() {
             aboutMotion.rate += (target - aboutMotion.rate) * (1 - Math.exp(-Math.min(delta, 1) / ABOUT_MOTION.settle));
             if (Math.abs(target - aboutMotion.rate) < 1e-3) aboutMotion.rate = target;
         }
-        if (!aboutMotion.frozen) aboutMotion.t += Math.min(delta, ABOUT_MOTION.maxStep) * aboutMotion.rate;
+        aboutMotion.step = aboutMotion.frozen ? 0 : Math.min(delta, ABOUT_MOTION.maxStep) * aboutMotion.rate;
+        aboutMotion.t += aboutMotion.step;
     }, -100);
 
     return null;
