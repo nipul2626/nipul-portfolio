@@ -5,6 +5,11 @@
  */
 import { DISSOLVE_GLSL, PARTICLE_GLSL } from "../collapse/dissolve";
 import { REPEL_WIDTH } from "./repel";
+import { FIELD_GLSL } from "../transition/fields";
+import { FORMATION } from "@/config/about";
+
+/** Places of Arrival's nebula each grain tries (the brightest is its source). */
+const CANDIDATES = FORMATION.candidates;
 
 /** Shared by the base, sparkle and (4B-5) collapse passes, so every pass places a point identically. */
 export const PORTRAIT_PLACE_GLSL = /* glsl */ `
@@ -58,6 +63,19 @@ float formState(vec4 f) {
   float s = clamp((uFormT - f.z) / f.w, 0.0, 1.0);
   return s * s * (3.0 - 2.0 * s);
 }
+// 4C: a landed grain resolves: it arrives formScatter() design px off its site with the photo blurred about it, and comes into focus.
+uniform vec3 uResolve;   // resolve time for plain areas and for the features (s), scatter (design px)
+uniform float uBlur;     // the unresolved colour blur radius (design px)
+vec2 formScatter(float seed) { return (vec2(hashF(seed * 41.3), hashF(seed * 43.7)) * 2.0 - 1.0) * uResolve.z; }
+vec3 blurredPhoto(vec2 uv) {
+  vec2 r = uBlur / uSize;
+  vec3 c = texture2D(uColour, uv).rgb * 0.2;
+  c += texture2D(uColour, uv + vec2(r.x, 0.0)).rgb * 0.2;
+  c += texture2D(uColour, uv - vec2(r.x, 0.0)).rgb * 0.2;
+  c += texture2D(uColour, uv + vec2(0.0, r.y)).rgb * 0.2;
+  c += texture2D(uColour, uv - vec2(0.0, r.y)).rgb * 0.2;
+  return c;
+}
 `;
 
 export const PORTRAIT_VERTEX = /* glsl */ `
@@ -94,6 +112,12 @@ void main() {
   vec2 p = uOrigin + mix(from, aUv, max(fs, 0.0)) * uSize;
   vec3 m = portraitMotion(p, inner, feature, aSeed);
   p += m.xy;
+  // 4C: while the portrait forms, a landed traveller comes into focus (never at rest: uFormT is 99 there).
+  float focus = 1.0;
+  if (uFormT < 90.0 && aForm.w <= 0.0 && fs >= 0.0) {
+    focus = smoothstep(0.0, 1.0, clamp((uFormT - aForm.z) / mix(uResolve.x, uResolve.y, feature), 0.0, 1.0));
+    p += formScatter(aSeed) * (1.0 - focus);
+  }
   float d = uDepth - mix(texture2D(uData, from).g, depth, max(fs, 0.0)) * uRelief;
   vec3 rep = vec3(0.0);
   if (uRepelOn > 0.5) {
@@ -114,6 +138,7 @@ void main() {
   float rimSide = smoothstep(-0.1, 0.7, n.x) * smoothstep(0.2, 0.75, aUv.x);
   float rim = pow(1.0 - clamp(inner, 0.0, 1.0), 1.6) * rimSide;
   vec3 c = mix(texture2D(uColour, from).rgb, texture2D(uColour, aUv).rgb, max(fs, 0.0));
+  if (focus < 1.0) c = mix(blurredPhoto(aUv), c, focus);
   c *= 0.86 + 0.3 * key * vec3(1.0, 0.8, 0.55);
   c += vec3(0.62, 0.22, 0.85) * rim * 0.42;
   if (uRepelOn > 0.5) {
@@ -126,6 +151,8 @@ void main() {
 
   // No global fade-in: a point shows only once its traveller has landed (or it has been budded from one).
   float formed = (fs < 0.0 ? 0.0 : 1.0) * uFormFade;
+  // 4C: a traveller takes over from its own glowing matter over its first 0.2 s on its site.
+  if (uFormT < 90.0 && aForm.w <= 0.0) formed *= smoothstep(0.0, 0.2, uFormT - aForm.z);
   vAlpha = m.z * formed * smoothstep(0.0, 0.35, border) * (uSparkle > 0.5 ? 0.55 + 0.45 * sin(6.2831853 * (uTime / (2.3 + aSeed * 3.1) + aSeed * 5.0)) : 1.0);
   float size = uSprite * mix(1.0, 0.8, feature) * (uSparkle > 0.5 ? 1.35 : 1.0);
   // 4B-5: this buffer becomes the portrait's particles (no second copy): each point falls once its moment comes.
@@ -149,69 +176,70 @@ void main() {
 `;
 
 /**
- * The travelling matter (4B-4): the travellers in flight, drawn from the same buffer (its first `travellers` points). Each leaves Arrival's
- * matter (the nebula's light in the frame-0 copies, the hero text, About's dust), follows the circular flow about the face and lands on its
- * own site exactly when the base pass starts drawing it, its colour turning from the matter's to the photo's as it settles.
+ * The travelling matter (4B-4; 4C: the whole portrait). Every point is a traveller, drawn in flight from the same buffer. Each grain
+ * leaves the brightest of a few places of Arrival's nebula (the light in the copies) exactly when that place breaks up (arrivalBreak,
+ * the same field copies.ts draws), carrying its colour; swings out to its orbit about the forming face, the orbit's plane tilted so it
+ * passes in front of and behind the portrait; then settles onto its site (a little off it, blurred: the base pass brings it into focus),
+ * turning from the nebula's colour to the photo's. It stays 0.2 s on its site as its glow hands over to the base point.
  */
 export const MATTER_VERTEX = /* glsl */ `
 ${PORTRAIT_PLACE_GLSL}
+${FIELD_GLSL}
 attribute vec4 aForm;
 uniform float uSprite, uPx;
-uniform vec2 uFlightRange;   // flight duration range (s)
-uniform float uSwirl;        // extra turns about the face along the way
-uniform vec3 uSources;       // shares: nebula, hero, (dust = the rest)
-uniform vec4 uHero;          // hero text block, design px (x, y, w, h)
+uniform vec4 uOrbit;         // orbit radius range (design px), turns range
+uniform vec2 uTilt;          // the orbit's tilt, depth swing (design px)
 uniform vec4 uWindow;        // visible design window (x0, y0, w, h)
 uniform sampler2D uCapFull, uCapPlain; uniform vec4 uCapFrame; uniform float uHasCap;
 varying vec3 vColour; varying float vAlpha;
 // The copies are fixed to the screen (4B-6): a design point d of the window now was seen, at capture, at the same place on the screen.
 vec2 capUv(vec2 d) { vec2 f = (d - uWindow.xy) / uWindow.zw; return vec2(f.x, 1.0 - f.y); }
+// The same place in the captured window's design px (where the copies' shaders, and so arrivalBreak, see it).
+vec2 capDesign(vec2 uv) { return vec2(uCapFrame.x + (uv.x - 0.5) * uCapFrame.z, uCapFrame.y + (0.5 - uv.y) * uCapFrame.w); }
 vec3 nebulaAt(vec2 d) { vec2 uv = capUv(d); if (uHasCap < 0.5 || uv.x < 0.0 || uv.y < 0.0 || uv.x > 1.0 || uv.y > 1.0) return vec3(0.0);
   return max(textureLod(uCapFull, uv, 0.0).rgb - textureLod(uCapPlain, uv, 0.0).rgb, 0.0); }
 void main() {
+  const float TAU = 6.2831853;
   vec2 aUv = position.xy; float aSeed = position.z;
   float land = aForm.z;
-  float dur = mix(uFlightRange.x, uFlightRange.y, hashF(aSeed * 7.1));
-  float tau = (uFormT - (land - dur)) / dur;
   vAlpha = 0.0;
   gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
   gl_PointSize = 0.0;
-  if (tau < 0.0 || tau >= 1.0) return;
-  // Where this grain of matter starts.
-  float pick = hashF(aSeed * 3.3);
-  vec2 S; vec3 sc;
-  if (pick < uSources.x) {
-    // Arrival's nebula light: the brightest of four places tried in the frame.
-    float best = -1.0;
-    for (int i = 0; i < 4; i++) {
-      vec2 q = uWindow.xy + vec2(hashF(aSeed * 11.0 + float(i) * 1.7), hashF(aSeed * 13.0 + float(i) * 2.3)) * uWindow.zw * vec2(1.0, 0.75);
-      vec3 l = nebulaAt(q); float b = max(l.r, max(l.g, l.b)) + hashF(aSeed + float(i)) * 0.02;
-      if (b > best) { best = b; S = q; sc = l; }
-    }
-    sc = uHasCap > 0.5 ? clamp(sc * 2.2, 0.0, 1.0) + vec3(0.05, 0.02, 0.0) : mix(vec3(1.0, 0.45, 0.12), vec3(0.8, 0.25, 0.7), hashF(aSeed * 5.0));
-  } else if (pick < uSources.x + uSources.y) {
-    S = uHero.xy + vec2(hashF(aSeed * 17.0), hashF(aSeed * 19.0)) * uHero.zw;
-    sc = mix(vec3(1.0, 0.93, 0.85), vec3(1.0, 0.55, 0.2), hashF(aSeed * 23.0));
-  } else {
-    S = uWindow.xy + vec2(hashF(aSeed * 29.0), hashF(aSeed * 31.0)) * uWindow.zw;
-    sc = vec3(1.0, 0.7, 0.5) * 0.5;
+  if (uFormT > land + 0.2) return;
+  // Its source: the brightest of a few places of Arrival's nebula.
+  float best = -1.0;
+  vec2 S = uWindow.xy + uWindow.zw * 0.5; vec3 sc = vec3(0.0);
+  for (int i = 0; i < ${CANDIDATES}; i++) {
+    vec2 q = uWindow.xy + vec2(hashF(aSeed * 11.0 + float(i) * 1.7), hashF(aSeed * 13.0 + float(i) * 2.3)) * uWindow.zw * vec2(1.0, 0.82);
+    vec3 l = nebulaAt(q); float b = max(l.r, max(l.g, l.b)) + hashF(aSeed + float(i)) * 0.015;
+    if (b > best) { best = b; S = q; sc = l; }
   }
-  vec2 H = uOrigin + aUv * uSize;
-  // Circular flow about the face: polar interpolation with extra turns, easing in to the landing.
+  sc = uHasCap > 0.5 ? clamp(sc * 2.4, 0.0, 1.0) + vec3(0.05, 0.02, 0.0) : mix(vec3(1.0, 0.45, 0.12), vec3(0.8, 0.25, 0.7), hashF(aSeed * 5.0));
+  // It leaves when its place breaks up (a little scatter), and always well before it lands.
+  float t0 = min(arrivalBreak(capDesign(capUv(S))) + (hashF(aSeed * 5.7) - 0.5) * 0.2, land - 1.2);
+  float span = land - t0;
+  float u = (uFormT - t0) / span;
+  if (u < 0.0) return;
+  float uu = min(u, 1.0);
+  vec2 H = uOrigin + aUv * uSize + formScatter(aSeed);
   vec2 a0v = S - uFace, a1v = H - uFace;
   float a0 = atan(a0v.y, a0v.x), a1 = atan(a1v.y, a1v.x);
-  float da = a1 - a0; da -= 6.2831853 * floor((da + 3.14159265) / 6.2831853);
-  float e = 1.0 - pow(1.0 - tau, 2.2);
-  float ang = a0 + (da - uSwirl * 6.2831853) * e;
-  float r = mix(length(a0v), length(a1v), e);
+  float da = a1 - a0; da -= TAU * floor((da + 3.14159265) / TAU);
+  float turns = mix(uOrbit.z, uOrbit.w, hashF(aSeed * 2.9));
+  float e = smoothstep(0.0, 1.0, uu);
+  float ang = a0 + (da + turns * TAU) * e;
+  float out_ = smoothstep(0.0, 0.32, uu), settle = smoothstep(0.42, 1.0, uu);
+  float R = mix(uOrbit.x, uOrbit.y, hashF(aSeed * 3.7));
+  float r = mix(mix(length(a0v), R, out_), length(a1v), settle);
   vec2 p = uFace + vec2(cos(ang), sin(ang)) * r;
-  vec4 data = texture2D(uData, aUv);
-  float d = mix(uDepth * 1.25, uDepth - data.g * uRelief, e);
+  // The orbit's plane is tilted: in front of the portrait on one side of the face, behind it on the other.
+  float swing = sin(ang + hashF(aSeed * 8.3) * TAU) * uTilt.x * uTilt.y * out_ * (1.0 - settle);
+  float d = mix(uDepth * 1.12, uDepth - texture2D(uData, aUv).g * uRelief, settle) - swing * uPxu * uDepth;
   gl_Position = projectionMatrix * modelViewMatrix * vec4(designToWorld(p, d), 1.0);
-  vec3 photo = texture2D(uColour, aUv).rgb;
-  vColour = mix(sc, photo, smoothstep(0.55, 1.0, tau));
-  vAlpha = smoothstep(0.0, 0.12, tau) * mix(1.0, 0.85, tau);
-  gl_PointSize = max(1.0, uSprite * mix(1.6, 1.0, tau) * uPx * (uDepth / d));
+  // Hot as it breaks away, the nebula's colour in flight, the photo's (still soft) as it lands.
+  vColour = mix(sc * (1.0 + 0.8 * (1.0 - smoothstep(0.0, 0.12, uu))), blurredPhoto(aUv), smoothstep(0.62, 1.0, uu));
+  vAlpha = smoothstep(0.0, 0.03, uu) * mix(1.0, 0.8, uu) * (1.0 - clamp((uFormT - land) / 0.2, 0.0, 1.0));
+  gl_PointSize = max(1.0, uSprite * mix(1.5, 1.0, settle) * uPx * (uDepth / d));
 }
 `;
 
@@ -260,6 +288,7 @@ uniform sampler2D uData;
 uniform float uAlpha;
 uniform float uFormT;
 uniform vec2 uLand;      // landing window (s): the body grows where matter has landed, from the same ranks
+uniform vec3 uRankW;     // 4C: the formation rank's weights (silhouette distance, feature, scatter)
 uniform float uFormFade;
 uniform vec2 uOrigin, uSize, uWin;
 uniform float uDepth, uRelief;
@@ -284,7 +313,7 @@ void main() {
   float border = min(min(smoothstep(0.0, 0.08, vUv.x), smoothstep(0.0, 0.08, 1.0 - vUv.x)), smoothstep(0.0, 0.25, 1.0 - vUv.y));
   vec4 dat = texture2D(uData, vUv);
   // The body follows the landed points (never ahead of them, where it would read as a dark hole).
-  float lt = uLand.x + (uLand.y - uLand.x) * min(1.0, 0.65 * dat.r + 0.175) + 0.25;   // a point of mean rank there, then a little later
+  float lt = uLand.x + (uLand.y - uLand.x) * min(1.0, uRankW.x * dat.r + uRankW.y * dat.b + uRankW.z * 0.5) + 0.25;   // a point of mean rank there, then a little later
   float grown = smoothstep(lt, lt + 0.35, uFormT);
   float a = smoothstep(0.02, 0.5, s) * border * uAlpha * grown * uFormFade;
   gl_FragColor = vec4(vec3(0.012, 0.008, 0.02), a);
