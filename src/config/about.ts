@@ -56,9 +56,12 @@ export const ABOUT_LAYOUT = {
     highlights: 564,
 } as const;
 
-/** Arrival to About is the storyboard's 1.8 s of 3D plus 0.5 s for the rest of the panel. */
+/**
+ * Phase 4C: Arrival to About is a 12.5 s transformation (the storyboard below, STORY), on one clock shared with its score
+ * (config/soundtrack.ts): the director advances it, and while the score plays it follows the audio clock. About to Arrival stays short.
+ */
 export const TRANSITION_SECONDS = {
-    arrivalToAbout: 2.3,
+    arrivalToAbout: 12.5,
     aboutToArrival: 1.6,
     /** Reduced motion: a cross-fade with no movement, both ways. */
     reduced: 0.6,
@@ -66,15 +69,59 @@ export const TRANSITION_SECONDS = {
     fallback: 1.6,
 } as const;
 
-/** Panel entrance on the transition clock (seconds from the start of Arrival to About). */
+/**
+ * 4C: a skip (Escape, or the Skip control during Arrival to About) hurries the rest of the transition so it finishes in this many seconds,
+ * through every stage (nothing is cut); the score hands over to About's theme.
+ */
+export const TRANSITION_SKIP = { seconds: 1.2, label: "Skip" } as const;
+
+/**
+ * Panel entrance on the transition clock (seconds from the start of Arrival to About). 4C: the index, heading, intro and interests are
+ * gathered by Arrival's text matter (TEXT_MATTER); the real text fades in exactly where that matter has landed (no slide, so the two
+ * coincide), then education and highlights enter as the world settles.
+ */
 export const PANEL_IN = [
-    { block: "index", start: 1.4, duration: 0.5, x: 24, y: 12 },
-    { block: "heading", start: 1.45, duration: 0.5, x: 24, y: 12 },
-    { block: "intro", start: 1.55, duration: 0.5, x: 24, y: 12 },
-    { block: "interests", start: 1.65, duration: 0.5, x: 24, y: 12 },
-    { block: "education", start: 1.8, duration: 0.4, x: 0, y: 12 },
-    { block: "highlights", start: 1.9, duration: 0.4, x: 0, y: 12 },
+    { block: "index", start: 8.75, duration: 0.6, x: 0, y: 0 },
+    { block: "heading", start: 9.5, duration: 0.7, x: 0, y: 0 },
+    { block: "intro", start: 10.3, duration: 0.7, x: 0, y: 0 },
+    { block: "interests", start: 10.7, duration: 0.7, x: 0, y: 0 },
+    { block: "education", start: 11.0, duration: 0.7, x: 0, y: 12 },
+    { block: "highlights", start: 11.6, duration: 0.7, x: 0, y: 12 },
 ] as const;
+
+/**
+ * 4C: Arrival's text becomes matter that gathers into About's text. Glyph shapes are read from the page itself (the hero's and the
+ * panel's own fonts, sizes and layout, drawn into a 2D canvas once when the transition starts), so every grain leaves a pixel of an
+ * Arrival letter and lands on a pixel of an About letter. Times are seconds of the Arrival-to-About clock.
+ *  - `breakAt`: the hero breaks from left to right over this window (each grain within `breakJitter` of the sweep); the hero's own text
+ *    is masked away by the same sweep, so a letter is either text or matter, never both.
+ *  - `targets`: About's text, in the order it gathers, each with its landing window. Each block's real text then fades in over its
+ *    landed matter (PANEL_IN), and the matter hands over in `handover` s.
+ *  - Paths: each grain drifts off its letter, joins the flow about the forming portrait (`orbit` design px out, up to `turns` turns),
+ *    swinging `depth` design px toward and away from the camera, then settles along a curve into its letter.
+ */
+export const TEXT_MATTER = {
+    count: { high: 26_000, medium: 18_000, low: 11_000 },
+    sources: [".hero-name span", ".hero-title span", ".hero-roles", ".hero-lede", ".hero-actions .btn"],
+    hints: ".scroll-hint",
+    breakAt: [2.0, 4.6] as const,
+    breakJitter: 0.4,
+    targets: [
+        { block: "index", selector: ".about-index span", land: [8.0, 8.9] as const },
+        { block: "heading", selector: ".about-title", land: [8.5, 9.7] as const },
+        { block: "intro", selector: ".about-intro", land: [9.2, 10.5] as const },
+        { block: "interests", selector: ".about-interest-label", land: [9.6, 10.9] as const },
+    ],
+    handover: 0.7,
+    sprite: { high: 1.6, medium: 1.8, low: 2.1 },
+    plane: 600,
+    orbit: [140, 300] as const,
+    turns: [0.35, 0.9] as const,
+    depth: 160,
+    /** The colours the matter passes through on its way (the nebula's warm light), display values. */
+    ember: [1.0, 0.56, 0.26] as const,
+    violet: [0.82, 0.36, 0.95] as const,
+} as const;
 
 /** About to Arrival: the panel leaves first. */
 export const PANEL_OUT = { duration: 0.3, y: -8 } as const;
@@ -89,14 +136,16 @@ export const INPUT = {
 export const ABOUT_MOTION = { maxStep: 0.1, settle: 0.8 } as const;
 
 /**
- * About planet rotation in absolute rad/s (final decision 3): 0.3 at the start of the transition, accelerating to 1.2, settling at 0.6 in
- * About. Keys are seconds on the transition clock. Arrival's own planet speed is never touched.
+ * About planet rotation in absolute rad/s. Keys are seconds on the Arrival-to-About clock, smooth between keys. 4C: the turn starts at
+ * Arrival's own rate (MOTION.earth.speed, 0.09 deg/s), so the planet that becomes About's never jumps, accelerates through the
+ * reorganisation and slows to exactly `settled` as the transition ends. Arrival's own planet speed is never touched.
  */
 export const PLANET_RATE = {
     keys: [
-        [0.0, 0.3],
-        [1.1, 1.2],
-        [2.3, 0.6],
+        [0.0, (0.09 * Math.PI) / 180],
+        [2.0, 0.03],
+        [6.5, 0.32],
+        [12.5, 0.012566370614359172],
     ],
     settled: 0.012566370614359172,
 } as const;
@@ -189,50 +238,95 @@ export const NEBULA_WAKE = { swirl: 16, push: 6, brighten: 0.55, radius: [70, 11
  * (x 387) instead of the astronaut and lowers itself (centre y up to 452 within the drawn area), so the portrait fills the top of the screen.
  */
 /**
- * 4B-4: the portrait forms from Arrival's travelling matter (blueprint sections 3 and 7). Times are seconds of the Arrival-to-About
- * transition. A share of the points (57.6k of 165k at high, the same share at other tiers) are travellers: each flies from Arrival's
- * matter to its own site and lands, from the outline inward with a wide scatter. Every other point is budded from the nearest traveller: born
- * at its parent's site when the parent lands, it drifts to its own site.
+ * 4C: the whole portrait forms from Arrival's nebula matter. Every point is a traveller: it leaves a bright place of Arrival's nebula
+ * when that place breaks up (ARRIVAL_DISSOLVE, so the nebula visibly empties where matter leaves), takes the nebula's colour with it,
+ * swings out into an orbit about the forming face (`orbit` design px, `turns` turns, the orbit's plane tilted by `tilt` so grains pass
+ * in front of and behind the portrait by up to `depth` design px), and settles. Landing runs from the silhouette in (hair, shoulders),
+ * through the face to the features (`rank`: weights of silhouette distance, feature weight and scatter). A landed grain still has to
+ * resolve: it arrives `scatter` design px off its site with the photo's colour blurred over `blur` design px and comes into focus over
+ * `resolve` s (features the longest), so the face sharpens progressively and hands over to the approved portrait exactly.
+ * Times are seconds of the Arrival-to-About clock.
  */
 export const FORMATION = {
-    travellerShare: 57600 / 165000,
-    land: [0.8, 1.25],
+    travellerShare: 1,
+    land: [7.4, 10.8],
+    rank: [0.62, 0.16, 0.22] as const,
+    resolve: [0.5, 1.5] as const,
+    scatter: 9,
+    blur: 7,
     flight: [0.45, 0.7],
     bud: [0.15, 0.35],
-    /** The circular flow the matter follows, about the portrait's future face centre, in turns (positive: counter-clockwise on screen). */
+    orbit: [170, 380] as const,
+    turns: [0.6, 1.7] as const,
+    tilt: 0.55,
+    depth: 220,
+    /** Places of Arrival's nebula tried for each grain; the brightest is its source. */
+    candidates: 6,
+    /** The circular flow's sense (positive: counter-clockwise on screen) and the old shares (4B-4), kept for the matter shader's inputs. */
     swirl: 0.32,
-    /** Where traveller matter comes from: Arrival's nebula light, the hero text, About's dust (shares). */
-    sources: { nebula: 0.65, hero: 0.2, dust: 0.15 },
-    /** The hero text's block in Arrival, design px (x, y, width, height), used when its DOM box is not available. */
+    sources: { nebula: 1, hero: 0, dust: 0 },
     heroFallback: [100, 220, 500, 150],
 } as const;
 
 /**
- * 4B-4: the storyboard (blueprint section 7, the user's own storyboard "arrival to aboutme"). Seconds of the Arrival-to-About clock; the
- * 3D part ends at 1.8 s and the panel (PANEL_IN) finishes at 2.3 s. Arrival itself is never changed: its picture is copied on the first
- * frames (all of it, without its effects, and its backdrop alone) and the copies zoom out, part, swirl and fade while About comes in.
- * About to Arrival plays the same story backward on its own 1.6 s clock, then hands over to the live Arrival frame.
+ * 4C: how Arrival's nebula (its light in the copies, Arrival itself untouched) is disturbed and then breaks into matter.
+ *  - `flow`: from 0 s the light streams along its own filaments, from `speed[0]` to `speed[1]` design px/s by `flow.until`, each
+ *    filament sampled `length` design px upstream and downstream (two phases, so the stream never jumps).
+ *  - `pulse`: bright pulses run along the filaments, rising over `pulse.rise` and gone by `pulse.end`.
+ *  - `window`: every place breaks at its own moment in this window, nearest the face first, then outward, with `noise` of scatter;
+ *    `edge` s before it goes it flares (`ember`) and turns to grain.
+ */
+export const ARRIVAL_DISSOLVE = {
+    flow: { speed: [5, 38] as const, until: 2.4, length: 28 },
+    pulse: { gain: 1.5, rise: [0.3, 2.0] as const, end: 5.5 },
+    window: [2.0, 5.6] as const,
+    noise: 0.45,
+    edge: 0.45,
+    ember: 1.1,
+} as const;
+
+/**
+ * 4C: About's nebula forms out of the same matter. A share of Arrival's nebula (NEBULA_MATTER) flies to About's brightest places; About's
+ * light appears where and when its matter arrives (`window`, from the face outward with `noise` scatter, each place over `edge` s, with
+ * a warm flare as it forms), not as a cross-fade of the whole layer.
+ */
+export const ABOUT_REVEAL = { window: [5.0, 11.2] as const, noise: 0.5, edge: 0.9, flare: 0.8 } as const;
+export const NEBULA_MATTER = {
+    count: { high: 60_000, medium: 40_000, low: 24_000 },
+    candidates: 6,
+    sprite: { high: 1.5, medium: 1.7, low: 2.0 },
+    turns: [0.25, 0.8] as const,
+    depth: 260,
+    gain: 0.55,
+} as const;
+
+/**
+ * The storyboard (blueprint section 7; 4C: retimed to the 12.5 s transformation). Seconds of the Arrival-to-About clock. Arrival itself is
+ * never changed: its picture is copied on the first frames (all of it, without its effects, and its backdrop alone) and the copies zoom
+ * out, part and break up while About forms.
+ *   0-2 disturbance (the nebula streams and pulses), 2-5 disintegration (nebula and text break into matter; the astronaut drifts up out
+ *   of focus), 5-8 reorganisation (matter orbits; About's nebula and sky gather), 8-11 the portrait and About's text form, 11-12.5 the
+ *   world settles (terrain, planet, education, highlights).
+ * About to Arrival is a short return on its own 1.6 s clock: About recedes over `rewind` s while Arrival's copies come back, then they
+ * hand over to the live Arrival frame.
  */
 export const STORY = {
     /** How far each copy has zoomed out by `zoomEnd` (1 = Arrival's framing; the camera itself never moves). */
-    zoom: { back: 0.97, nebula: 0.95, terrain: 0.93, astronaut: 0.92 },
-    zoomEnd: 1.8,
-    /** 0-0.3 zoom; 0.3-0.9 the astronaut drifts up, defocuses and fades. */
-    astronaut: { from: 0.3, to: 0.9, rise: 80, blur: 9 },
-    /** The nebula's light turns about the portrait's face, toward the left, and hands over to About's nebula. */
-    nebula: { from: 0.2, to: 1.5, turn: 0.42, fade: [0.7, 1.5], aboutIn: [0.5, 1.5] },
+    zoom: { back: 0.96, nebula: 1, terrain: 0.92, astronaut: 0.9 },
+    zoomEnd: 7.0,
+    astronaut: { from: 2.0, to: 5.4, rise: 110, blur: 10 },
     /** Arrival's backdrop under About's planet (which starts exactly over Arrival's): it hands over to About's sky. */
-    back: { fade: [0.05, 0.5] },
-    sky: [0.2, 1.3],
+    back: { fade: [4.5, 9.5] },
+    sky: [4.0, 10.0],
     /** The terrain sinks and warms, cross-fading with About's ridges rising into place. */
-    terrain: { sink: 24, warm: 0.35, fade: [1.0, 1.8] },
-    ground: { rise: 110, in: [1.0, 1.8] },
-    planet: { glide: [0.15, 1.8], grade: [0.4, 1.6] },
-    /** About to Arrival: the story backward over `rewind` s, then the copies hand over to the live frame over the rest of the clock. */
+    terrain: { sink: 30, warm: 0.4, warmIn: [2.0, 8.0], fade: [8.0, 11.4] },
+    ground: { rise: 110, in: [8.6, 12.3] },
+    planet: { glide: [2.0, 12.3], grade: [4.0, 11.5] },
+    /** About to Arrival: About recedes over `rewind` s, then the copies hand over to the live frame over the rest of the clock. */
     rewind: 1.35,
     /**
-     * Both ways the About planet cross-fades with Arrival's copied one while they still coincide (before the glide), and the copy's globe
-     * is left out once About's is opaque over it (forward times; read backward going back).
+     * The About planet cross-fades with Arrival's copied one while they still coincide (before the glide), and the copy's globe is left
+     * out once About's is opaque over it (forward times; read backward going back).
      */
     planetIn: [0.02, 0.3],
     globeCut: [0.22, 0.32],
