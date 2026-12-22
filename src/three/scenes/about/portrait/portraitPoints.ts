@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import { FORMATION } from "@/config/about";
 
 /**
  * Lays the portrait's points (blueprint section 3) on the CPU, once, when About's files arrive. A jittered grid over the prepared data
@@ -12,6 +13,8 @@ import * as THREE from "three";
 export interface PortraitPoints {
     base: THREE.BufferGeometry;
     sparkle: THREE.BufferGeometry;
+    /** The first `travellers` points of `base` are the travellers (drawn in flight by the matter pass). */
+    travellers: number;
 }
 
 interface Pixels {
@@ -100,7 +103,7 @@ export function buildPortraitPoints(dataPx: Pixels, colourPx: Pixels, count: num
     const pos = new Float32Array(n * 3);
     const uv = new Float32Array(n * 2);
     const seed = new Float32Array(n);
-    // Formation rank (milestone 4B-4): silhouette and outer hair first, features last. 0 = first.
+    // Formation rank (milestone 4B-4): from the outline inward. 0 = first.
     const rank = new Float32Array(n);
     for (let k = 0; k < n; k++) {
         const i = order[k];
@@ -111,12 +114,57 @@ export function buildPortraitPoints(dataPx: Pixels, colourPx: Pixels, count: num
         pos[k * 3 + 1] = uv[k * 2 + 1];
         pos[k * 3 + 2] = seed[k];
         const inner = raw[i * 4 + 2];
-        const feature = raw[i * 4 + 3];
-        rank[k] = Math.min(1, 0.55 * inner + 0.45 * feature + 0.08 * (rand() - 0.5));
+        // The order the portrait forms in (4B-4): from the outline inward, with a wide scatter so the face fills evenly and grainily.
+        // The features have no rank of their own: landing them last left eye, nose and mouth holes in the half-formed face.
+        rank[k] = Math.min(1, 0.65 * inner + 0.35 * rand());
     }
+    // Formation (4B-4). The first `travellers` points of the shuffled order are travellers (an even subset). Each lands at a time set by
+    // its rank. Every other point takes the nearest traveller as its parent and is born where the parent lands, when it lands.
+    const travellers = Math.max(1, Math.round(n * FORMATION.travellerShare));
+    const form = new Float32Array(n * 4); // parent u, parent v, birth (s), drift duration (s; 0 = traveller)
+    const [l0, l1] = FORMATION.land;
+    const landAt = (k: number) => l0 + (l1 - l0) * rank[k];
+    const cell = 0.012;
+    const grid = new Map<number, number[]>();
+    const key = (gx: number, gy: number) => gy * 4096 + gx;
+    for (let k = 0; k < travellers; k++) {
+        const gk = key(Math.floor(uv[k * 2] / cell), Math.floor(uv[k * 2 + 1] / cell));
+        const list = grid.get(gk);
+        if (list) list.push(k);
+        else grid.set(gk, [k]);
+        form.set([uv[k * 2], uv[k * 2 + 1], landAt(k), 0], k * 4);
+    }
+    const [b0, b1] = FORMATION.bud;
+    for (let k = travellers; k < n; k++) {
+        const u = uv[k * 2];
+        const v = uv[k * 2 + 1];
+        const gx = Math.floor(u / cell);
+        const gy = Math.floor(v / cell);
+        let best = -1;
+        let bd = Infinity;
+        for (let r = 1; r < 40 && (best < 0 || r < 2); r++) {
+            for (let y = gy - r; y <= gy + r; y++) {
+                for (let x = gx - r; x <= gx + r; x++) {
+                    const list = grid.get(key(x, y));
+                    if (!list) continue;
+                    for (const j of list) {
+                        const d = (uv[j * 2] - u) ** 2 + (uv[j * 2 + 1] - v) ** 2;
+                        if (d < bd) {
+                            bd = d;
+                            best = j;
+                        }
+                    }
+                }
+            }
+        }
+        const parent = best < 0 ? 0 : best;
+        form.set([uv[parent * 2], uv[parent * 2 + 1], landAt(parent) + rand() * 0.04, b0 + (b1 - b0) * rand()], k * 4);
+    }
+
     const base = new THREE.BufferGeometry();
     base.setAttribute("position", new THREE.BufferAttribute(pos, 3));
     base.setAttribute("aRank", new THREE.BufferAttribute(rank, 1));
+    base.setAttribute("aForm", new THREE.BufferAttribute(form, 4));
     // Points are placed in the shader; a fixed bound avoids a pointless CPU bounding pass (the portrait is never culled).
     base.boundingSphere = new THREE.Sphere(new THREE.Vector3(), 1e6);
 
@@ -139,7 +187,9 @@ export function buildPortraitPoints(dataPx: Pixels, colourPx: Pixels, count: num
         .slice(0, Math.min(sparkleCount, n));
     const spos = new Float32Array(picked.length * 3);
     const srank = new Float32Array(picked.length);
+    const sform = new Float32Array(picked.length * 4);
     picked.forEach((k, j) => {
+        sform.set(form.subarray(k * 4, k * 4 + 4), j * 4);
         spos[j * 3] = uv[k * 2];
         spos[j * 3 + 1] = uv[k * 2 + 1];
         spos[j * 3 + 2] = seed[k];
@@ -148,7 +198,8 @@ export function buildPortraitPoints(dataPx: Pixels, colourPx: Pixels, count: num
     const sparkle = new THREE.BufferGeometry();
     sparkle.setAttribute("position", new THREE.BufferAttribute(spos, 3));
     sparkle.setAttribute("aRank", new THREE.BufferAttribute(srank, 1));
+    sparkle.setAttribute("aForm", new THREE.BufferAttribute(sform, 4));
     sparkle.boundingSphere = base.boundingSphere.clone();
 
-    return { base, sparkle };
+    return { base, sparkle, travellers };
 }
