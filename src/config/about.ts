@@ -1,0 +1,343 @@
+/**
+ * About chapter (Phase 4): text, layout, timings and switches in one place.
+ *
+ * About shares Arrival's coordinate system: the 1376 x 768 design frame, the camera at the origin looking down -Z with a 30 degree field
+ * of view (ARRIVAL_CAMERA), and design pixels placed with designToWorld. The reference (1671 x 941) scales into the frame by 0.8235.
+ * Every text below is exactly as approved; no fact is added here.
+ */
+
+export const ABOUT_TEXT = {
+    index: "02",
+    heading: "About me",
+    intro: {
+        before: "I’m ",
+        name: "Nipul Rathod",
+        after:
+            ", a Computer Engineering student and Full Stack Developer passionate about engineering scalable applications, designing distributed backend systems, and building intelligent AI-powered solutions.",
+    },
+    interests: [
+        { id: "code", lines: ["Full-stack", "development"] },
+        { id: "layers", lines: ["Backend", "architecture"] },
+        { id: "chip", lines: ["AI & system", "design"] },
+    ],
+    educationLabel: "Education",
+    education: [
+        {
+            school: "Dr. Panjabrao Deshmukh Polytechnic",
+            course: "Diploma / Computer Engineering",
+            status: "Completed",
+            state: "completed",
+            place: "Amravati, Maharashtra",
+        },
+        {
+            school: "G.H. Raisoni International Skill Tech University",
+            course: "B.Tech / Computer Engineering",
+            status: "Currently pursuing",
+            state: "pursuing",
+            place: "Pune, Maharashtra",
+        },
+    ],
+    /** The reference's own label for this block. */
+    highlightsLabel: "Academic highlights",
+    highlights: [
+        { value: "9.44", caption: "Current CGPA / 10" },
+        { value: "7/9", caption: "Hackathon Wins / Participations" },
+    ],
+} as const;
+
+/** Design-pixel layout of the content column (section 2 of the blueprint). */
+export const ABOUT_LAYOUT = {
+    column: { x: 630, width: 564 },
+    index: 81,
+    heading: 99,
+    intro: 156,
+    interests: 251,
+    education: 346,
+    highlights: 564,
+} as const;
+
+/** Arrival to About is the storyboard's 1.8 s of 3D plus 0.5 s for the rest of the panel. */
+export const TRANSITION_SECONDS = {
+    arrivalToAbout: 2.3,
+    aboutToArrival: 1.6,
+    /** Reduced motion: a cross-fade with no movement, both ways. */
+    reduced: 0.6,
+    /** Every other pair keeps the Phase 1 director's length. */
+    fallback: 1.6,
+} as const;
+
+/** Panel entrance on the transition clock (seconds from the start of Arrival to About). */
+export const PANEL_IN = [
+    { block: "index", start: 1.4, duration: 0.5, x: 24, y: 12 },
+    { block: "heading", start: 1.45, duration: 0.5, x: 24, y: 12 },
+    { block: "intro", start: 1.55, duration: 0.5, x: 24, y: 12 },
+    { block: "interests", start: 1.65, duration: 0.5, x: 24, y: 12 },
+    { block: "education", start: 1.8, duration: 0.4, x: 0, y: 12 },
+    { block: "highlights", start: 1.9, duration: 0.4, x: 0, y: 12 },
+] as const;
+
+/** About to Arrival: the panel leaves first. */
+export const PANEL_OUT = { duration: 0.3, y: -8 } as const;
+
+/** Chapter input (section 8): a scroll is a trigger, not a scrubber. */
+export const INPUT = {
+    wheel: { threshold: 60, window: 0.4, lockAfter: 0.6 },
+    swipe: { distance: 48, time: 0.6 },
+} as const;
+
+/** About's own ambient clock: the same capped step as Arrival's. */
+export const ABOUT_MOTION = { maxStep: 0.1, settle: 0.8 } as const;
+
+/**
+ * About planet rotation in absolute rad/s (final decision 3): 0.3 at the start of the transition, accelerating to 1.2, settling at 0.6 in
+ * About. Keys are seconds on the transition clock. Arrival's own planet speed is never touched.
+ */
+export const PLANET_RATE = {
+    keys: [
+        [0.0, 0.3],
+        [1.1, 1.2],
+        [2.3, 0.6],
+    ],
+    settled: 0.6,
+} as const;
+
+/** Assets that only About loads, through its own LoadingManager (never the boot screen's measurement). */
+export const ABOUT_ASSET_BASE = "/assets/about";
+
+/**
+ * Until About opens (milestone 4B-6), it can be reached only in development builds or a build made with NEXT_PUBLIC_ARRIVAL_REVIEW=1,
+ * with ?aboutPreview=1 in the address. Normal visitors keep the "not open yet" notice.
+ */
+export function aboutPreview(): boolean {
+    if (typeof window === "undefined") return false;
+    if (process.env.NODE_ENV === "production" && process.env.NEXT_PUBLIC_ARRIVAL_REVIEW !== "1") return false;
+    return new URLSearchParams(window.location.search).get("aboutPreview") === "1";
+}
+
+/**
+ * The portrait (blueprint section 3), built only from the supplied photo by tools/portrait/prepare.py. Placement comes from that script's
+ * portrait_meta.json: the eye line lands on design y 317, the chin on y 502, the nose bridge on x 387.
+ */
+export const PORTRAIT = {
+    colour: `${ABOUT_ASSET_BASE}/portrait/portrait_colour.webp`,
+    data: `${ABOUT_ASSET_BASE}/portrait/portrait_data.png`,
+    /** Design px of the picture's top-left corner and its size (portrait_meta.json). */
+    origin: [31.1, 94.8] as const,
+    size: [534.0, 534.8] as const,
+    /** Distance of the portrait's back plane from the camera (design depth units, as designToWorld's `depth`). */
+    depth: 820,
+    /** Total relief in design px (data G = 1 is this much nearer than the back plane). */
+    relief: 40,
+    /** Point counts by tier: base layer plus the additive sparkle layer. */
+    points: { high: 150_000, medium: 100_000, low: 63_000 },
+    sparkle: { high: 15_000, medium: 10_000, low: 7_000 },
+    /** Sprite diameter in design px; low tier and phones get larger sprites so coverage holds with fewer points. */
+    sprite: { high: 2.0, medium: 2.4, low: 2.9 },
+    /** Cursor tilt, at most, in degrees. Off under reduced motion and for touch. */
+    tilt: 1.2,
+    /** The dissolve band (data R below this) drifts outward and renews itself. */
+    band: 0.55,
+    bandCycle: [6, 14] as const,
+    /** About's soft dark body behind the head, so the far nebula does not show through the face. */
+    bodyAlpha: 0.7,
+} as const;
+
+/**
+ * About's view window on screens narrower than 16:9 (desktop uses Arrival's window unchanged). On phones the view pans to the face
+ * (x 387) instead of the astronaut and lowers itself (centre y up to 452 within the drawn area), so the portrait fills the top of the screen.
+ */
+/**
+ * 4B-4: the portrait forms from Arrival's travelling matter (blueprint sections 3 and 7). Times are seconds of the Arrival-to-About
+ * transition. A share of the points (57.6k of 165k at high, the same share at other tiers) are travellers: each flies from Arrival's
+ * matter to its own site and lands, from the outline inward with a wide scatter. Every other point is budded from the nearest traveller: born
+ * at its parent's site when the parent lands, it drifts to its own site.
+ */
+export const FORMATION = {
+    travellerShare: 57600 / 165000,
+    land: [0.8, 1.25],
+    flight: [0.45, 0.7],
+    bud: [0.15, 0.35],
+    /** The circular flow the matter follows, about the portrait's future face centre, in turns (positive: counter-clockwise on screen). */
+    swirl: 0.32,
+    /** Where traveller matter comes from: Arrival's nebula light, the hero text, About's dust (shares). */
+    sources: { nebula: 0.65, hero: 0.2, dust: 0.15 },
+    /** The hero text's block in Arrival, design px (x, y, width, height), used when its DOM box is not available. */
+    heroFallback: [100, 220, 500, 150],
+} as const;
+
+/**
+ * 4B-4: the storyboard (blueprint section 7, the user's own storyboard "arrival to aboutme"). Seconds of the Arrival-to-About clock; the
+ * 3D part ends at 1.8 s and the panel (PANEL_IN) finishes at 2.3 s. Arrival itself is never changed: its picture is copied on the first
+ * frames (all of it, without its effects, and its backdrop alone) and the copies zoom out, part, swirl and fade while About comes in.
+ * About to Arrival plays the same story backward on its own 1.6 s clock, then hands over to the live Arrival frame.
+ */
+export const STORY = {
+    /** How far each copy has zoomed out by `zoomEnd` (1 = Arrival's framing; the camera itself never moves). */
+    zoom: { back: 0.97, nebula: 0.95, terrain: 0.93, astronaut: 0.92 },
+    zoomEnd: 1.8,
+    /** 0-0.3 zoom; 0.3-0.9 the astronaut drifts up, defocuses and fades. */
+    astronaut: { from: 0.3, to: 0.9, rise: 80, blur: 9 },
+    /** The nebula's light turns about the portrait's face, toward the left, and hands over to About's nebula. */
+    nebula: { from: 0.2, to: 1.5, turn: 0.42, fade: [0.7, 1.5], aboutIn: [0.5, 1.5] },
+    /** Arrival's backdrop under About's planet (which starts exactly over Arrival's): it hands over to About's sky. */
+    back: { fade: [0.05, 0.5] },
+    sky: [0.2, 1.3],
+    /** The terrain sinks and warms, cross-fading with About's ridges rising into place. */
+    terrain: { sink: 24, warm: 0.35, fade: [1.0, 1.8] },
+    ground: { rise: 110, in: [1.0, 1.8] },
+    planet: { glide: [0.15, 1.8], grade: [0.4, 1.6] },
+    /** About to Arrival: the story backward over `rewind` s, then the copies hand over to the live frame over the rest of the clock. */
+    rewind: 1.35,
+    /**
+     * Both ways the About planet cross-fades with Arrival's copied one while they still coincide (before the glide), and the copy's globe
+     * is left out once About's is opaque over it (forward times; read backward going back).
+     */
+    planetIn: [0.02, 0.3],
+    globeCut: [0.22, 0.32],
+    /** Arrival freshly mounted (About to Arrival) is copied once its effects are on and it has drawn this many frames, or after `wait`. */
+    arrivalFrames: 3,
+    arrivalWait: 0.6,
+} as const;
+
+/**
+ * 4B-5: the collapse into the black hole and the hold (blueprint section 9). Development only, behind ?aboutCollapse=1 (aboutCollapse()):
+ * SKILLS keeps its notice. Seconds of the collapse clock; every window is [start, end] in which a layer's surface dissolves (outside in,
+ * with the shared dissolve noise), each dissolved patch becoming particles at its own depth that spiral into the hole.
+ */
+export const COLLAPSE = {
+    duration: 4.4,
+    /** The dev switch: wait at rest, play, hold the black hole, then reform About backward. */
+    dev: { wait: 1.0, hold: 3.0 },
+    panelOut: 0.5,
+    reduced: 0.8,
+    /** The hole: centre (design px; Skills will set its own, measured from its reference), depth, final shadow radius (design px). */
+    hole: { x: 688, y: 384, depth: 900, shadow: 44 },
+    /** Disc: inclination and roll (rad), Einstein radius in shadow radii, survivors' orbit radii in shadow radii, Kepler rate at 2 radii. */
+    disc: { inc: 1.22, roll: -0.12, lens: 1.15, rMin: 1.6, rMax: 6.2, rate: 2.2 },
+    /** The hole forms: shadow, ring, hot inner disc (start, end). */
+    shadow: [2.6, 4.4],
+    ring: [3.0, 4.4],
+    innerDisc: [3.2, 4.4],
+    /** Every surface's push toward the hole: the world's scale at the hole's depth at the end (the camera never moves). */
+    push: 1.05,
+    windows: {
+        gather: [0.0, 0.4],
+        stars: [0.3, 1.5],
+        dust: [0.3, 1.5],
+        farClouds: [0.3, 1.5],
+        nearClouds: [0.6, 2.0],
+        distant: [0.8, 1.8],
+        mid: [1.1, 2.1],
+        near: [1.4, 2.4],
+        planet: [0.8, 2.4],
+        asteroids: [1.0, 2.2],
+        hero: [1.4, 2.4],
+        portrait: [1.8, 3.4],
+    },
+    /** Seconds from a particle's birth to the hole (those that are absorbed), and the longest a survivor takes to reach its orbit. */
+    life: [0.8, 1.4],
+    settle: [0.9, 1.8],
+    /** Emitter sizes per tier (points); low is about 40% of high. */
+    emit: {
+        ridges: { high: 85000, medium: 56000, low: 34000 },
+        planet: { high: 30000, medium: 20000, low: 12000 },
+        clouds: { high: [192, 108], medium: [160, 90], low: [120, 68] },
+    },
+    /** Survivors (they settle on the disc and stay), and the cap on live particles at the peak (born, not yet absorbed). */
+    survivors: { high: 120000, medium: 70000, low: 36000 },
+    liveCap: { high: 260000, medium: 170000, low: 95000 },
+} as const;
+
+/** The collapse's development switch (review and development builds only): ?aboutCollapse=1 together with ?aboutPreview=1. */
+export function aboutCollapse(): boolean {
+    if (!aboutPreview()) return false;
+    return new URLSearchParams(window.location.search).get("aboutCollapse") === "1";
+}
+
+export const ABOUT_FRAMING = { focusX: 387, focusY: 452 } as const;
+
+/**
+ * 4B-3: About's environment (blueprint sections 4 and 5). Depths are distances from the camera in world units, as in Arrival; every
+ * layer is placed in design pixels with designToWorld, so it lines up with the reference at 1376 x 768 and shows true parallax.
+ * Counts and resolutions are per quality tier. Frame costs are targets until measured on the GTX 1650.
+ */
+export const ENVIRONMENT = {
+    depth: { stars: 1900, farNebula: 1750, planet: 1650, distant: 1150, nearNebula: 824, dust: [1000, 700, 430], mid: 720, near: 380, hero: 220 },
+    /** Design-pixel area the layers are built over: the drawn area plus a margin for the pointer parallax. */
+    area: { x: -260, y: -140, width: 1900, height: 1130 },
+    /** Offscreen passes are drawn at this fraction of the screen's resolution. */
+    nebulaScale: { high: 0.5, medium: 0.5, low: 0.34 },
+    /** Clouds refresh this many times a second (far and near layers alternate). They move under 2 px/s, so this is not visible. */
+    cloudHz: 15,
+    ribbons: { high: 120, medium: 90, low: 56 },
+    ribbonSegments: 64,
+    embers: { high: 25000, medium: 17000, low: 9000 },
+    dust: { high: 6000, medium: 4200, low: 2400 },
+    stars: 1800,
+    /** Readability: inside the content rectangle (with a 40 px falloff) the near layer drops to 35% and the far layer to 60%. */
+    readability: { near: 0.35, far: 0.6, falloff: 40 },
+    /** Bloom: levels of the down-up blur over the half-resolution light target. */
+    bloomLevels: 4,
+    bloom: 0.35,
+    exposure: 0.85,
+    /** Gain of the far (broad) and near (fibrous) cloud layers. */
+    cloudGain: { far: 0.4, near: 0.85 },
+} as const;
+
+/** The planet in About (Arrival's own planet, drawn with its own shader and textures at a new place). Rates are in PLANET_RATE. */
+export const ABOUT_PLANET = {
+    /** Arrival's globe in its own design pixels (planet.glsl.ts constants). */
+    arrival: { x: 1404, y: 1045.8, r: 875.4 },
+    /** Where About shows it (blueprint section 5). */
+    about: { x: 1606, y: 1029, r: 550 },
+    /** The atmosphere and limb glow are kept out to this multiple of the radius. */
+    halo: 1.22,
+    /** About grade, in the composite only: shadow side darker, orange limb stronger, sunrise core softened. */
+    grade: { shadow: 0.55, limb: 1.45, sunrise: 0.4 },
+    /** Device pixels per texel of the planet pass (2 = half resolution). */
+    texelStep: 2,
+} as const;
+
+/** Ridges (blueprint section 5): crest profiles traced from the reference in design px [x, crestY], one strip per depth. */
+export const RIDGES = {
+    strips: [
+        {
+            name: "distant",
+            depth: 1150,
+            grid: { high: [257, 49], medium: [193, 37], low: [129, 25] },
+            crest: [[-260, 688], [0, 684], [180, 690], [330, 672], [420, 690], [560, 694], [700, 686], [860, 690], [980, 676], [1100, 686], [1240, 680], [1376, 690], [1640, 686]],
+            rough: 26,
+            haze: 0.62,
+        },
+        {
+            name: "mid",
+            depth: 720,
+            grid: { high: [321, 65], medium: [241, 49], low: [161, 33] },
+            crest: [[-260, 700], [0, 698], [120, 704], [220, 694], [280, 688], [322, 676], [380, 690], [470, 712], [600, 722], [720, 712], [800, 714], [880, 700], [960, 718], [1040, 712], [1170, 699], [1250, 712], [1376, 722], [1640, 716]],
+            rough: 18,
+            haze: 0.34,
+        },
+        {
+            name: "near",
+            depth: 380,
+            grid: { high: [337, 65], medium: [253, 49], low: [169, 33] },
+            crest: [[-260, 612], [-60, 622], [20, 636], [80, 640], [132, 628], [180, 650], [230, 690], [300, 712], [420, 734], [560, 742], [700, 748], [860, 744], [1000, 738], [1120, 746], [1260, 744], [1376, 752], [1640, 748]],
+            rough: 12,
+            haze: 0.12,
+        },
+    ],
+    /** Bottom of every strip, below the drawn area. */
+    bottom: 1000,
+    /** No crest rises above `y` between x0 and x1 (the content column ends about y 668 at 1376 x 768): the ridges stay clear of the text. */
+    clear: { x0: 600, x1: 1200, y: 680 },
+    /** Glowing cracks pulse between 70 and 100% on 9 to 17 s cycles. */
+    crackPeriod: [9, 17],
+} as const;
+
+/** The rocks from floaters.glb that About reuses: a large one rising from the bottom-left corner and three small asteroids. */
+export const ABOUT_ROCKS = [
+    { mesh: "floater_c", px: [10, 760], depth: 220, size: 300, spin: 0, sway: 0, hero: true },
+    { mesh: "floater_b", px: [52, 96], depth: 640, size: 26, spin: 1 / 120, sway: 4, hero: false },
+    { mesh: "floater_a", px: [1312, 312], depth: 560, size: 46, spin: 1 / 100, sway: 5, hero: false },
+    { mesh: "floater_c", px: [34, 598], depth: 520, size: 40, spin: 1 / 136, sway: 6, hero: false },
+] as const;
