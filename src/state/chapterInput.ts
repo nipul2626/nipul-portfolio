@@ -1,9 +1,9 @@
 "use client";
 
 import { useEffect } from "react";
-import { INPUT } from "@/config/about";
+import { INPUT, TRANSITION_SKIP } from "@/config/about";
 import type { ChapterId } from "@/config/chapters";
-import { useExperience } from "./experience";
+import { skipTransition, useExperience } from "./experience";
 
 /**
  * Phase 4: scroll, swipe and keys as chapter triggers. A gesture is a trigger, not a scrubber: it calls the same `goTo` as the nav and
@@ -15,6 +15,7 @@ import { useExperience } from "./experience";
  *    transition plus 600 ms, so trackpad inertia cannot start a second one.
  *  - Touch: an upward (or downward) swipe of at least 48 px, mostly vertical, ending within 600 ms.
  *  - Keys: Page Down, Down arrow and Space go forward; Page Up and Up arrow go back. Never while focus is in a control.
+ *  - Phase 4C: Escape during a transition skips the rest of it (it finishes quickly, through every stage; skipTransition).
  *  - Where a chapter's own content scrolls (About on phones), a gesture changes chapter only when that content was already at its edge
  *    when the gesture began. It never fights the content's own scrolling.
  *  - Listeners are passive; nothing calls preventDefault.
@@ -134,6 +135,11 @@ export function useChapterInput() {
 
         const onKey = (e: KeyboardEvent) => {
             if (e.ctrlKey || e.metaKey || e.altKey || e.defaultPrevented) return;
+            if (e.key === "Escape") {
+                const s = useExperience.getState();
+                if (s.intro === "done" && s.from !== s.to) skipTransition(TRANSITION_SKIP.seconds);
+                return;
+            }
             if (isControl(e.target)) return;
             let direction: 1 | -1 | 0 = 0;
             if (e.key === "PageDown" || e.key === "ArrowDown" || (e.key === " " && !e.shiftKey)) direction = 1;
