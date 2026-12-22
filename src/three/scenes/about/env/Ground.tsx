@@ -29,15 +29,25 @@ export const groundCollapse = {
 export function Ground() {
     const quality = useAboutQuality();
     const gltf = useLoader(GLTFLoader, ASSETS.floaters.glb);
-    const [diffuse] = useLoader(THREE.TextureLoader, [ASSETS.floaters.diffuse, ASSETS.floaters.normal, ASSETS.floaters.arm]);
+    const [diffuse, normal, arm] = useLoader(THREE.TextureLoader, [ASSETS.floaters.diffuse, ASSETS.floaters.normal, ASSETS.floaters.arm]);
+    // 4B-R3: Arrival's terrain picture, the very texture Arrival loaded (same request, so the same cached object; never changed here).
+    const [terrain] = useLoader(THREE.TextureLoader, [ASSETS.terrain.colour, ASSETS.terrain.depth]);
 
-    const material = (haze: number, rock: boolean, win: THREE.Vector2) =>
+    // The rocks keep their approved texture scale; 4B-R3: the ridges' scans repeat every RIDGES.texturePeriod design px at their depth
+    // (before, the ridges used the rocks' scale and the scan blurred into flat colour).
+    const material = (haze: number, rock: boolean, win: THREE.Vector2, depth = 0, strip = -1) =>
         new THREE.ShaderMaterial({
             vertexShader: GROUND_VERTEX,
             fragmentShader: GROUND_FRAGMENT,
             uniforms: {
                 tDiff: { value: diffuse },
-                uTexScale: { value: 2.2 },
+                tNor: { value: normal },
+                tArm: { value: arm },
+                tTerr: { value: terrain },
+                uTerrRect: { value: new THREE.Vector4(...RIDGES.terrain.rect) },
+                uTerrSize: { value: new THREE.Vector2(terrain.image?.width ?? 3576, terrain.image?.height ?? 924) },
+                uTerrK: { value: strip >= 0 ? RIDGES.terrain.scale[strip] : 1 },
+                uTexScale: { value: rock ? 2.2 : RIDGES.texturePeriod * PXU * depth },
                 uTime: { value: 0 },
                 uHaze: { value: haze },
                 uRock: { value: rock ? 1 : 0 },
@@ -58,14 +68,20 @@ export function Ground() {
         });
 
     const ridges = useMemo(() => {
-        // Arrival's Floaters prepares the scans (mirrored tiling); only if it has not, set the tiling here.
-        if (diffuse.wrapS !== THREE.MirroredRepeatWrapping) {
-            diffuse.wrapS = diffuse.wrapT = THREE.MirroredRepeatWrapping;
-            diffuse.needsUpdate = true;
+        // Arrival's Floaters prepares the scans (mirrored tiling; colour sRGB, the maps as data); only if it has not, the same here.
+        for (const t of [diffuse, normal, arm]) {
+            if (t.wrapS !== THREE.MirroredRepeatWrapping) {
+                t.wrapS = t.wrapT = THREE.MirroredRepeatWrapping;
+                t.needsUpdate = true;
+            }
         }
-        return RIDGES.strips.map((s, i) => ({ name: s.name, depth: s.depth, geometry: ridgeGeometry(i, quality), material: material(s.haze, false, windowOf(s.name as "distant" | "mid" | "near")) }));
+        if (normal.colorSpace !== THREE.NoColorSpace || arm.colorSpace !== THREE.NoColorSpace) {
+            normal.colorSpace = arm.colorSpace = THREE.NoColorSpace;
+            normal.needsUpdate = arm.needsUpdate = true;
+        }
+        return RIDGES.strips.map((s, i) => ({ name: s.name, depth: s.depth, geometry: ridgeGeometry(i, quality), material: material(s.haze, false, windowOf(s.name as "distant" | "mid" | "near"), s.depth, i) }));
         // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [quality, diffuse]);
+    }, [quality, diffuse, normal, arm, terrain]);
 
     const rocks = useMemo(
         () =>
@@ -78,7 +94,7 @@ export function Ground() {
                 return { mesh, base: mesh.quaternion.clone(), axis: new THREE.Vector3(0.3 + i * 0.2, 1, 0.2).normalize(), spec: r };
             }),
         // eslint-disable-next-line react-hooks/exhaustive-deps
-        [gltf, diffuse],
+        [gltf, diffuse, normal, arm, terrain],
     );
 
     useEffect(
