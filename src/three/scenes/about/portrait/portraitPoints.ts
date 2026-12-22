@@ -1,5 +1,6 @@
 import * as THREE from "three";
 import { FORMATION } from "@/config/about";
+import { prepared } from "../prepare/cache";
 
 /**
  * Lays the portrait's points (blueprint section 3) on the CPU, once, when About's files arrive. A jittered grid over the prepared data
@@ -210,4 +211,40 @@ export function buildPortraitPoints(dataPx: Pixels, colourPx: Pixels, count: num
     sparkle.boundingSphere = base.boundingSphere.clone();
 
     return { base, sparkle, travellers };
+}
+
+/** 4C perf: the portrait's points and the travellers' view of them, as the preparation and PortraitField share them (prepare/cache.ts). */
+export interface PreparedPortrait {
+    /** The data picture's pixels (the cursor's relief lookup reads them too). */
+    dataPx: Pixels;
+    points: PortraitPoints;
+    /** The travellers are the first points of the base buffer: the matter pass draws them from the same attributes. */
+    travellers: THREE.BufferGeometry;
+}
+
+/**
+ * 4C perf: the portrait's points for these two files and counts, built once per session (and again only if the tier changes) instead of
+ * on every mount of About. The same reads and the same build as before (readPixels of both pictures, then buildPortraitPoints), so the
+ * points are identical.
+ */
+export function preparedPortrait(colour: THREE.Texture, data: THREE.Texture, count: number, sparkleCount: number): PreparedPortrait {
+    return prepared(
+        "portrait",
+        `${colour.uuid}|${data.uuid}|${count}|${sparkleCount}`,
+        () => {
+            const dataPx = readPixels(data.image as HTMLImageElement);
+            const colourPx = readPixels(colour.image as HTMLImageElement);
+            const points = buildPortraitPoints(dataPx, colourPx, count, sparkleCount);
+            const travellers = new THREE.BufferGeometry();
+            travellers.setAttribute("position", points.base.getAttribute("position"));
+            travellers.setAttribute("aForm", points.base.getAttribute("aForm"));
+            travellers.setDrawRange(0, points.travellers);
+            return { dataPx, points, travellers };
+        },
+        ({ points, travellers }) => {
+            points.base.dispose();
+            points.sparkle.dispose();
+            travellers.dispose();
+        },
+    );
 }
