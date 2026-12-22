@@ -5,7 +5,7 @@
  */
 import { FIELD_GLSL } from "../transition/fields";
 import { DISSOLVE_GLSL, SURFACE_EDGE_GLSL } from "../collapse/dissolve";
-import { FLOW_TARGETS, KNOTS } from "./nebulaGuides";
+import { KNOTS } from "./nebulaGuides";
 
 /** Full-screen triangle pair for the offscreen passes. */
 export const FULL_VERTEX = /* glsl */ `
@@ -110,7 +110,9 @@ ${NOISE}
 ${GUIDE}
 ${PLASMA}
 ${READABILITY}
-uniform sampler2D uFlow[${FLOW_TARGETS}];
+// 4C perf: the flow bake as one array texture (layer i = guides 2i and 2i+1), read in a loop (main below).
+uniform sampler2DArray uFlow;
+uniform int uGuides;
 uniform vec4 uRect, uArea; uniform float uTime, uNear, uGain;
 varying vec2 vUv;
 float hh(float x){ return fract(sin(x*78.233)*43758.5453); }
@@ -181,8 +183,17 @@ void main(){
   vec2 p = uRect.xy + vec2(vUv.x, 1.0 - vUv.y) * uRect.zw;
   vec2 a=(p-uArea.xy)/uArea.zw; a.y=1.-a.y;
   vec3 c=vec3(0.);
-  vec4 f;
-${Array.from({ length: FLOW_TARGETS }, (_, i) => `  f=texture2D(uFlow[${i}],a); c+=cloud(f.xy,${2 * i})+cloud(f.zw,${2 * i + 1});`).join("\n")}
+  // 4C perf: one runtime loop over the guides, so cloud() is compiled once instead of once per guide (24 copies took Direct3D's shader
+  // compiler about 25 s). The bound is a uniform (uGuides = 2 x FLOW_TARGETS), so no compiler can unroll it. Same reads and the same sums
+  // as before: the pair's flow texel once per pair (explicit level 0: the bake has no mipmaps, so this is the texel texture2D read), each
+  // guide of the pair, and c += (first + second) in pair order.
+  vec4 f=vec4(0.); vec3 first=vec3(0.);
+  for(int k=0;k<uGuides;k++){
+    bool second=(k&1)==1;
+    if(!second) f=textureLod(uFlow,vec3(a,float(k>>1)),0.);
+    vec3 v=cloud(second ? f.zw : f.xy, k);
+    if(second) c+=first+v; else first=v;
+  }
   c*=uGain*keepAt(p);
   gl_FragColor=vec4(c,1.);
 }
