@@ -7,7 +7,7 @@ import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 import { ABOUT_ROCKS, RIDGES } from "@/config/about";
 import { ASSETS, PXU, designToWorld } from "@/config/arrival";
 import { aboutMotion } from "../clock";
-import { GROUND_FRAGMENT, GROUND_VERTEX, ridgeGeometry } from "./ridges";
+import { GROUND_FRAGMENT, GROUND_VERTEX, preparedRidges } from "./ridges";
 import { collapseUniforms, windowOf } from "../collapse/dissolve";
 import { useAboutQuality } from "../quality";
 
@@ -26,6 +26,19 @@ export const groundCollapse = {
  * About's ground (blueprint section 5): three ridge strips at depths 1,150, 720 and 380, a large rock rising from the bottom-left corner
  * and three small asteroids, all with the same charcoal surface (Arrival's rock scans, loaded once and shared) and orange edge light.
  */
+/** 4C perf: the ridges' and rocks' material options (one program), shared with the program warm-up (prepare/programs.ts). */
+export const GROUND_MATERIAL: THREE.ShaderMaterialParameters = {
+    vertexShader: GROUND_VERTEX,
+    fragmentShader: GROUND_FRAGMENT,
+    toneMapped: false,
+    // Premultiplied: opaque at rest (alpha 1), and fading in the transition (where it is drawn among the transparent layers).
+    blending: THREE.CustomBlending,
+    blendSrc: THREE.OneFactor,
+    blendDst: THREE.OneMinusSrcAlphaFactor,
+    blendSrcAlpha: THREE.OneFactor,
+    blendDstAlpha: THREE.OneMinusSrcAlphaFactor,
+};
+
 export function Ground() {
     const quality = useAboutQuality();
     const gltf = useLoader(GLTFLoader, ASSETS.floaters.glb);
@@ -37,8 +50,7 @@ export function Ground() {
     // (before, the ridges used the rocks' scale and the scan blurred into flat colour).
     const material = (haze: number, rock: boolean, win: THREE.Vector2, depth = 0, strip = -1) =>
         new THREE.ShaderMaterial({
-            vertexShader: GROUND_VERTEX,
-            fragmentShader: GROUND_FRAGMENT,
+            ...GROUND_MATERIAL,
             uniforms: {
                 tDiff: { value: diffuse },
                 tNor: { value: normal },
@@ -58,13 +70,6 @@ export function Ground() {
                 ...collapseUniforms,
                 uWin: { value: win },
             },
-            toneMapped: false,
-            // Premultiplied: opaque at rest (alpha 1), and fading in the transition (where it is drawn among the transparent layers).
-            blending: THREE.CustomBlending,
-            blendSrc: THREE.OneFactor,
-            blendDst: THREE.OneMinusSrcAlphaFactor,
-            blendSrcAlpha: THREE.OneFactor,
-            blendDstAlpha: THREE.OneMinusSrcAlphaFactor,
         });
 
     const ridges = useMemo(() => {
@@ -79,7 +84,9 @@ export function Ground() {
             normal.colorSpace = arm.colorSpace = THREE.NoColorSpace;
             normal.needsUpdate = arm.needsUpdate = true;
         }
-        return RIDGES.strips.map((s, i) => ({ name: s.name, depth: s.depth, geometry: ridgeGeometry(i, quality), material: material(s.haze, false, windowOf(s.name as "distant" | "mid" | "near"), s.depth, i) }));
+        // 4C perf: the strips' geometry is built ahead of the transition and kept for the session (prepare/cache.ts).
+        const strips = preparedRidges(quality);
+        return RIDGES.strips.map((s, i) => ({ name: s.name, depth: s.depth, geometry: strips[i], material: material(s.haze, false, windowOf(s.name as "distant" | "mid" | "near"), s.depth, i) }));
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [quality, diffuse, normal, arm, terrain]);
 
@@ -99,10 +106,8 @@ export function Ground() {
 
     useEffect(
         () => () =>
-            ridges.forEach((r) => {
-                r.geometry.dispose();
-                r.material.dispose();
-            }),
+            // The strips' geometry belongs to the session cache (prepare/cache.ts), which frees it.
+            ridges.forEach((r) => r.material.dispose()),
         [ridges],
     );
     useEffect(() => {
