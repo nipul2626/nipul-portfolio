@@ -6,6 +6,7 @@ import "./about.css";
 import "./skills.css";
 import "./projects.css";
 import "./showcase.css";
+import "./contact.css";
 
 export const metadata: Metadata = {
   title: "Nipul Rathod | Beyond the Code",
