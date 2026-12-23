@@ -62,7 +62,7 @@ export function rockShape(seed: number, detail: number, cuts: number, rough: num
     return ball;
 }
 
-const TURN_GLSL = /* glsl */ `
+export const TURN_GLSL = /* glsl */ `
 mat3 turn(vec3 ax, float a) {
   float c = cos(a), s = sin(a), k = 1.0 - c;
   return mat3(k*ax.x*ax.x+c, k*ax.x*ax.y+s*ax.z, k*ax.x*ax.z-s*ax.y, k*ax.x*ax.y-s*ax.z, k*ax.y*ax.y+c, k*ax.y*ax.z+s*ax.x, k*ax.x*ax.z+s*ax.y, k*ax.y*ax.z-s*ax.x, k*ax.z*ax.z+c);
@@ -70,7 +70,7 @@ mat3 turn(vec3 ax, float a) {
 `;
 
 /** Rock: the photographed stone of Arrival's floating rocks, laid on from three sides, lit by the star. */
-const ROCK_FRAGMENT = /* glsl */ `
+export const ROCK_FRAGMENT = /* glsl */ `
 precision highp float;
 uniform sampler2D uStone, uStoneNormal, uVeins;
 uniform float uTime;
@@ -168,7 +168,8 @@ void main() {
   vec2 at = iPlace.xy + vec2(sin(uTime * 0.05 + iTurn.x), cos(uTime * 0.043 + iTurn.y)) * 1.6;
   // On the way here they come into the frame from outside it, as the eye settles between them.
   at += normalize(iPlace.xy - uPivot) * uBelt.z * (260.0 + iPlace.z);
-  vec3 v = vec3(at, 1.0);
+  // (On the way to Contact the eye draws back from them, too.)
+  vec3 v = uBelt.w > 0.5 ? seenAt(at, iPlace.w * 6.0) : vec3(at, 1.0);
   vec2 here = at + vec2(q.x, -q.y) * iPlace.z, to = STAR - here;
   vSun = normalize(vec3(to.x, -to.y, 10.0));
   vLook = vec4(uBelt.y * 0.42, 0.45, 1.3, iTurn.w);
