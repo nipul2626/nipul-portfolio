@@ -88,9 +88,10 @@ function tick(now: number) {
 
 /**
  * Starts the opening of the given kind. With sound, the caller has already unlocked the audio inside the visitor's ENTER press
- * (audio/soundtrack.ts `unlock`), and the score starts on the audio clock.
+ * (audio/soundtrack.ts `unlock`), and the score starts on the audio clock. A return visit (`restored`) keeps the sound state its saved
+ * choice gave it; its picture runs on its own clock, and the music joins it when the browser lets it.
  */
-export function startOpening(as: IntroKind, sound: boolean) {
+export function startOpening(as: IntroKind, sound: boolean, restored = false) {
     if (running || useExperience.getState().intro !== "boot") return;
     running = true;
     // Without its 3D layer the cinematic cannot play: use the plain cross-fade instead.
@@ -99,7 +100,8 @@ export function startOpening(as: IntroKind, sound: boolean) {
     skippedAt = -1;
     revealAt = OPENING.playSeconds[kind];
     doneAt = revealAt + OPENING.revealFor[kind];
-    useExperience.setState({ introKind: kind, soundOn: sound && useExperience.getState().audioAvailable, introSkipped: false });
+    useExperience.setState({ introKind: kind, introSkipped: false });
+    if (!restored) useExperience.setState({ soundOn: sound && useExperience.getState().audioAvailable });
     useExperience.getState().setIntro("playing");
     started = performance.now();
     hiddenTotal = 0;
