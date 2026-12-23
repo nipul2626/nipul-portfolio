@@ -29,7 +29,7 @@
 .skills[data-entered] .skills-next { animation: skills-fade 1.8s 3.6s ease-out both; }
 
 /* Leaving for another chapter: the words go first, the picture follows (SkillsScene.tsx). S5: after a skip they do not keep anyone waiting. */
-.intro-root[data-leaving="skills"] .skills { opacity: 0; transition: opacity 0.6s ease-in; }
+.intro-root[data-leaving="skills"] .skills:not([data-falling]) { opacity: 0; transition: opacity 0.6s ease-in; }
 .skills[data-entered][data-hurry] :is(.skills-index, .skills-index i, .skills-intro h1, .skills-lede, .skills-views, .skills-panel, .skills-next) { animation-duration: 0.7s; animation-delay: 0s; }
 
 /* ---------- 03 / SKILLS ---------- */
