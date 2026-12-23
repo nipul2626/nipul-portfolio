@@ -11,10 +11,14 @@
  *    plateau that loops seamlessly (file 0-112 s, loop 80-112 s; plateau about -23 LUFS);
  *  - `transition`: the Arrival-to-About score, 12.5 s on the picture's own clock plus a 4 s resolving tail (about -20 LUFS);
  *  - `about`: About's theme, a ticking pulse under slowly gathering layers (file 0-96 s, loop 48-96 s; about -27 LUFS).
+ *
+ * S6, S7 add two original cues on the same 120 BPM grid (same format, unity gain):
+ *  - `skillsScore`: the About-to-Skills score, 18 s on the picture's clock plus a 4.5 s resolving tail (about -19 LUFS, -15 at its height);
+ *  - `skills`: the Skills theme, a figure that never stops under layered strings (file 0-120 s, loop 24-120 s; about -26 LUFS).
  */
 import type { ChapterId } from "./chapters";
 
-export type CueId = "opening" | "release" | "bed" | "transition" | "about";
+export type CueId = "opening" | "release" | "bed" | "transition" | "about" | "skillsScore" | "skills";
 
 export interface CueFile {
     path: string;
@@ -24,6 +28,8 @@ export interface CueFile {
     gain: number;
     /** 4C: a looping cue plays from 0 once, then repeats from here (s) to its end; absent: plays once. */
     loopStart?: number;
+    /** S7: where the loop ends (s); absent: at the end of the file. */
+    loopEnd?: number;
 }
 
 export const SOUNDTRACK = {
@@ -33,6 +39,8 @@ export const SOUNDTRACK = {
         bed: { path: "/assets/audio/arrival/anticipation.m4a", bytes: 2_277_040, gain: 1, loopStart: 80 },
         transition: { path: "/assets/audio/about/transition.m4a", bytes: 335_687, gain: 1 },
         about: { path: "/assets/audio/about/theme.m4a", bytes: 1_981_701, gain: 1, loopStart: 48 },
+        skillsScore: { path: "/assets/audio/skills/transition.m4a", bytes: 454_678, gain: 1 },
+        skills: { path: "/assets/audio/skills/theme.m4a", bytes: 2_433_557, gain: 1, loopStart: 24, loopEnd: 120 },
     } satisfies Record<CueId, CueFile>,
 
     /** The musical grid, in seconds after ENTER. */
@@ -72,9 +80,9 @@ export const SOUNDTRACK = {
     preferenceKey: "nr-portfolio:sound",
 
     /**
-     * The music each chapter plays at rest. 4C: About has its theme; the chapters not built yet keep Arrival's.
+     * The music each chapter plays at rest. 4C: About has its theme, S7: Skills too; the chapters not built yet keep Arrival's.
      */
-    scenes: { arrival: "bed", about: "about", skills: "bed", projects: "bed", contact: "bed" } satisfies Record<ChapterId, CueId>,
+    scenes: { arrival: "bed", about: "about", skills: "skills", projects: "bed", contact: "bed" } satisfies Record<ChapterId, CueId>,
 
     /**
      * 4C: the Arrival-to-About score and its hand-overs (seconds). The score starts with the transition's clock and, while it plays, is that
@@ -84,6 +92,15 @@ export const SOUNDTRACK = {
      * over `returnFade`.
      */
     score: { bedFade: 2.5, themeAt: 12.5, themeFade: 2.5, skipFade: 0.8, themeSkipFade: 1.2, reducedFade: 0.8, returnFade: 1.2 },
+    /**
+     * S6: the About-to-Skills score (seconds). Its bars fall on the bars of the About theme that is playing when the visitor leaves, which
+     * plays on, untouched, while the score's own clock, pulse and low notes join it; the theme fades out underneath from `outAt` to
+     * `outAt + outFade` on the score's clock, once the score carries the pulse. The nearest bar is up to 1 s away, so the score starts up to
+     * 1 s ahead of the picture or behind it; the picture closes that over its first `settle` s (running 0.8 to 1.2 times real time, while
+     * everything still drifts), and from there on the two are one clock. The Skills theme enters at `themeAt`, the end of that clock, on a
+     * bar line, as the score resolves. Skip and reduced motion: as `score`.
+     */
+    skillsScore: { settle: 8, outAt: 4, outFade: 5.5, themeAt: 18, themeFade: 1.5, skipFade: 0.8, themeSkipFade: 1.2 },
     /**
      * 4C perf: a stall of the page while the score plays (a long main-thread task or a long GPU-process task: no frame is drawn, but the
      * audio runs on). A gap between two frames of more than `gap` s and more than `factor` times the page's usual frame gap, after which
