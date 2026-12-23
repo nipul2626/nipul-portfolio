@@ -141,7 +141,7 @@ void main() {
     float curl = 0.34 * sin(tt * 9.0 + aB.z * 6.28 + uTime * 0.12) + 0.2 * sin(tt * 21.0 + aB.w * 6.28);
     p = at + vec2(-tan0.y, tan0.x) * wide * (aA.z + curl * (0.3 + abs(aA.z)));
     float core = exp(-aA.z * aA.z * 2.4);
-    light *= uGuideC[g].y * smoothstep(0.0, 0.12, t) * (1.0 - smoothstep(0.86, 1.0, t)) * (0.35 + core) * uFieldIn;
+    light *= uGuideC[g].y * smoothstep(0.0, 0.12, t) * (1.0 - smoothstep(0.86, 1.0, t)) * (0.35 + core) * smoothstep(0.0, 0.6, uFieldIn * 1.6 - t) * smoothstep(0.0, 0.3, uFieldIn);
     col = mix(violet(0.55 + 0.4 * aB.z), fire(0.28 + 0.62 * core * aB.w + 0.15), smoothstep(0.1, 0.5, core * uGuideC[g].z + (aB.w - 0.5) * 0.3));
   } else if (aKind < 4.5) {
     float a = aA.y + uTime * 1.15 * pow(max(aA.x, 60.0) / 60.0, -1.5) * aA.z;
