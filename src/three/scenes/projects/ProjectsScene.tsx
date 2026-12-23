@@ -6,17 +6,39 @@ import { PROJECTS_SCENE } from "@/config/projects";
 import { SKILLS_TO_PROJECTS } from "@/config/skillsToProjects";
 import { pointer, transition, useExperience } from "@/state/experience";
 import { stageFor } from "@/config/projectStages";
-import { projectsDom, resetVisit, stepVisit, useProjects, visitClock, worldOf } from "@/state/projects";
+import { projectsDom, resetVisit, stepVisit, useProjects, visitClock, watchContact, worldOf } from "@/state/projects";
 import { chapterGroups, holdChapter, releaseChapter } from "@/three/chapterGroups";
 import { reviewParams } from "@/three/scenes/arrival/review";
 import { arrivalAt } from "./arrival";
-import { projectsLayout } from "./layout";
+import { projectsLayout, type ProjectsLayout } from "./layout";
 import { projectsPrepareReport, takeProjectsRig } from "./prepare";
 import { RESTING, type FrameState, type ProjectsRig } from "./rig";
 import { makeVisit, visitAt, type VisitFrame } from "./visit";
 
 /** The chapter's clock: `t` runs with the frames (each step capped, so a hidden tab pauses it), `entrance` from the first ready frame. */
 export const projectsMotion = { t: 0, entrance: -1, frozen: false };
+
+/** The pointer's local touch (rig.ts): Contact, which shows the same picture, goes on with it. */
+const touch = { x: 0, y: 0, k: 0 };
+
+/** It rises and dies away softly, and its place trails the pointer a little. */
+export function stepTouch(layout: ProjectsLayout, width: number, height: number, dt: number, live: boolean) {
+    const P = PROJECTS_SCENE.pointer;
+    const over = pointer.active && live;
+    const px = layout.cx + (pointer.rawX * width) / 2 / layout.s;
+    const py = layout.cy - (pointer.rawY * height) / 2 / layout.s;
+    if (touch.k < 0.02) {
+        touch.x = px;
+        touch.y = py;
+    }
+    const follow = 1 - Math.exp(-dt * P.follow);
+    if (over) {
+        touch.x += (px - touch.x) * follow;
+        touch.y += (py - touch.y) * follow;
+    }
+    touch.k += ((over ? 1 : 0) - touch.k) * (1 - Math.exp(-dt * (over ? P.rise : P.settle)));
+    return touch;
+}
 
 /** With reduced motion: seconds to darken, and again to lighten. */
 const CUT = 0.35;
@@ -39,7 +61,7 @@ export default function ProjectsScene() {
     const camera = useThree((s) => s.camera);
     const quality = useExperience((s) => s.quality);
     const [rig, setRig] = useState<ProjectsRig | null>(null);
-    const run = useMemo(() => ({ touch: { x: 0, y: 0, k: 0 }, key: "", direct: false, primed: false, visit: null as VisitFrame | null, way: 0, calm: 1, lift: 0 }), []);
+    const run = useMemo(() => ({ key: "", direct: false, primed: false, visit: null as VisitFrame | null, way: 0, calm: 1, lift: 0 }), []);
 
     useEffect(() => {
         const { from, to } = useExperience.getState();
@@ -61,6 +83,8 @@ export default function ProjectsScene() {
         };
     }, [run]);
 
+    useEffect(watchContact, []);
+
     // The picture's rig: the session's own, or built now.
     useEffect(() => {
         let alive = true;
@@ -72,6 +96,7 @@ export default function ProjectsScene() {
             .then((r) => {
                 if (!alive) return;
                 mine = r;
+                r.use("projects");
                 if (process.env.NODE_ENV !== "production" && window.__projects) window.__projects.rig = r;
                 setRig(r);
                 releaseChapter("projects", "picture");
@@ -92,7 +117,7 @@ export default function ProjectsScene() {
             canvas.removeEventListener("webglcontextrestored", restored);
             releaseChapter("projects", "picture");
             setRig(null);
-            mine?.releaseTargets();
+            mine?.leave("projects");
             taken.done();
         };
     }, [gl, scene, camera, quality]);
@@ -103,9 +128,10 @@ export default function ProjectsScene() {
         const { width, height } = state.size;
         const layout = projectsLayout(width, height);
         const M = projectsMotion;
-        const P = PROJECTS_SCENE.pointer;
         const dt = Math.min(delta, PROJECTS_SCENE.maxStep);
         const changing = from !== to;
+        // On the way to Contact that chapter draws this picture on, from the very next frame (three/scenes/contact).
+        if (changing && to === "contact") return;
         if (!changing) {
             // The change is over, but React takes the leaving chapter out only after this frame: it is not drawn again, on either side.
             if (to !== "projects") {
@@ -120,26 +146,13 @@ export default function ProjectsScene() {
         const journey = from === "skills" && to === "projects" && !reducedMotion ? transition.elapsed : null;
         if (!useProjects.getState().entered && (journey !== null ? journey >= SKILLS_TO_PROJECTS.interface : M.entrance >= PROJECTS_SCENE.entrance.interface)) useProjects.setState({ entered: true });
 
-        // The pointer's local touch: it rises and dies away softly, and its place trails the pointer a little.
-        const T = run.touch;
-        const over = pointer.active && !reducedMotion && !M.frozen;
-        const px = layout.cx + (pointer.rawX * width) / 2 / layout.s;
-        const py = layout.cy - (pointer.rawY * height) / 2 / layout.s;
-        if (T.k < 0.02) {
-            T.x = px;
-            T.y = py;
-        }
-        const follow = 1 - Math.exp(-dt * P.follow);
-        if (over) {
-            T.x += (px - T.x) * follow;
-            T.y += (py - T.y) * follow;
-        }
-        T.k += ((over ? 1 : 0) - T.k) * (1 - Math.exp(-dt * (over ? P.rise : P.settle)));
+        const T = stepTouch(layout, width, height, dt, !reducedMotion && !M.frozen);
 
         // A plain cross-fade with the other chapter. Skills keeps the fade on its own side (its picture lies over this one).
         const other = from === "projects" ? to : from;
         const way = changing ? smooth(transition.elapsed / Math.max(1e-3, transition.duration)) : 1;
-        const fades = changing && other !== "skills";
+        // (Contact keeps a picture of itself over this one, and that fades.)
+        const fades = changing && other !== "skills" && other !== "contact";
         const alpha = fades ? (to === "projects" ? way : 1 - way) : run.direct ? smooth(M.entrance / 0.9) : 1;
         rig.screen.renderOrder = fades ? 40 : journey !== null ? 20 : 10;
         rig.screen.visible = journey === null || journey >= SKILLS_TO_PROJECTS.open[0];
