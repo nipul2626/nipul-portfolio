@@ -2,6 +2,7 @@ import * as THREE from "three";
 import { TECHNOLOGIES } from "@/config/skillsData";
 import { ICON_GRID } from "./atlas";
 import { COUNT, orbits } from "./orbits";
+import { ERODE_GLSL } from "./leaving";
 import { VIEW_GLSL } from "./shaders";
 
 /**
@@ -16,20 +17,22 @@ ${VIEW_GLSL}
 attribute vec4 iPlace;   // x, y, radius, presence
 attribute vec4 iState;   // on the main orbit (-1: an empty home), hover, selected, wave
 attribute vec3 iCell;    // the mark's cell, a number of its own
+attribute float iGone;   // leaving for Projects: how far it is eaten away (0 at rest)
 uniform float uPx;
-varying vec2 vQ; varying vec4 vPlace, vState; varying vec3 vCell; varying float vR;
+varying vec2 vQ; varying vec4 vPlace, vState; varying vec3 vCell; varying float vR, vGone;
 void main() {
   float pad = iState.x < -0.5 ? 1.8 : 2.5 + 0.9 * iState.z * step(iState.w, 0.999);
   vQ = position.xy * pad;
-  vPlace = iPlace; vState = iState; vCell = iCell; vR = iPlace.z * uPx;
-  gl_Position = iPlace.w > 0.003 ? toClip(iPlace.xy + vQ * iPlace.z) : vec4(2.0, 2.0, 2.0, 1.0);
+  vPlace = iPlace; vState = iState; vCell = iCell; vR = iPlace.z * uPx; vGone = iGone;
+  gl_Position = iPlace.w > 0.003 && iGone < 1.0 ? toClip(iPlace.xy + vQ * iPlace.z) : vec4(2.0, 2.0, 2.0, 1.0);
 }`,
     fragmentShader: /* glsl */ `
 precision highp float;
 uniform sampler2D uIcons, uWeave;
 uniform float uTime;
 uniform float uNamed;    // 1: the name is set inside the body (wide, split), 0: below it (stacked)
-varying vec2 vQ; varying vec4 vPlace, vState; varying vec3 vCell; varying float vR;
+varying vec2 vQ; varying vec4 vPlace, vState; varying vec3 vCell; varying float vR, vGone;
+${ERODE_GLSL}
 const vec3 GOLD = vec3(1.35, 0.66, 0.17), VIOLET = vec3(0.50, 0.12, 1.05), PINK = vec3(1.25, 0.20, 0.82), EMBER = vec3(1.45, 0.42, 0.10);
 void main() {
   float d = length(vQ), aa = 1.3 / vR;
@@ -102,6 +105,11 @@ void main() {
   add += mix(EMBER, PINK, 0.4) * exp(-pow((d - wr) / (0.035 + 0.10 * gone), 2.0)) * (1.0 - wave) * (1.0 - wave) * 0.9 * step(wave, 0.999);
   float edge = 1.0 - smoothstep(2.2, 2.5 + 0.8 * sel, d);
   gl_FragColor = vec4(c * inside + add * edge, inside * 0.965) * vPlace.w;
+  if (vGone > 0.0) {
+    float at = eroded(vQ * min(1.0, 1.0 / max(d, 1e-3)), toHole, vCell.z), keep = smoothstep(vGone - 0.02, vGone + 0.05, at);
+    float front = exp(-pow((at - vGone - 0.05) / 0.045, 2.0)) * inside * smoothstep(0.0, 0.08, vGone);
+    gl_FragColor = gl_FragColor * keep * mix(1.0, 1.0 - vGone, 1.0 - inside) + vec4(vec3(1.7, 0.62, 0.22) * front * 0.9 * vPlace.w, 0.0);
+  }
 }`,
     transparent: true,
     depthTest: false,
@@ -122,15 +130,26 @@ export function buildBodies(): THREE.InstancedBufferGeometry {
     const state = new THREE.InstancedBufferAttribute(new Float32Array(n * 4), 4);
     place.setUsage(THREE.DynamicDrawUsage);
     state.setUsage(THREE.DynamicDrawUsage);
+    const gone = new THREE.InstancedBufferAttribute(new Float32Array(n), 1);
+    gone.setUsage(THREE.DynamicDrawUsage);
     const cell = new Float32Array(n * 3);
     TECHNOLOGIES.forEach((_, i) => {
         for (const k of [i, i + COUNT]) cell.set([i % ICON_GRID.cols, Math.floor(i / ICON_GRID.cols), (i * 0.61803) % 1], k * 3);
     });
     g.setAttribute("iPlace", place);
     g.setAttribute("iState", state);
+    g.setAttribute("iGone", gone);
     g.setAttribute("iCell", new THREE.InstancedBufferAttribute(cell, 3));
     g.instanceCount = n;
     return g;
+}
+
+/** Leaving for Projects: how far each body is eaten away; null: whole. */
+export function writeGone(g: THREE.InstancedBufferGeometry, gone: Float32Array | null) {
+    const a = g.getAttribute("iGone") as THREE.InstancedBufferAttribute;
+    const G = a.array as Float32Array;
+    for (let i = 0; i < COUNT; i++) G[i + COUNT] = gone ? gone[i] : 0;
+    a.needsUpdate = true;
 }
 
 /** This frame's bodies into the buffer: homes first (behind), then the bodies. `quiet`: how present the bodies on the outer orbits are. */
