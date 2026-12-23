@@ -20,10 +20,15 @@
  *  - `projectsScore`: the Skills-to-Projects score, 22 s on the picture's clock plus a 6 s resolving tail; its climax, the highest and
  *    loudest place, is the bar line at 20.0 s, when the whole archive stands (about -17 LUFS, -10 at its height);
  *  - `projects`: the Projects theme, a rolling six under a slow tune (file 0-120 s, loop 24-120 s; about -25 LUFS).
+ *
+ * Contact adds the last two (same grid and format, unity gain):
+ *  - `contactScore`: the Projects-to-Contact score, exactly the 18 s of the picture's clock and silent at its end; its one high note
+ *    stands on the bar line at 12.0 s, when the astronaut is in full light (about -19 LUFS, -13 at its height);
+ *  - `contact`: the Contact theme, slow chords with much room between them (file 0-120 s, loop 24-120 s; about -28 LUFS).
  */
 import type { ChapterId } from "./chapters";
 
-export type CueId = "opening" | "release" | "bed" | "transition" | "about" | "skillsScore" | "skills" | "projectsScore" | "projects";
+export type CueId = "opening" | "release" | "bed" | "transition" | "about" | "skillsScore" | "skills" | "projectsScore" | "projects" | "contactScore" | "contact";
 
 export interface CueFile {
     path: string;
@@ -48,6 +53,8 @@ export const SOUNDTRACK = {
         skills: { path: "/assets/audio/skills/theme.m4a", bytes: 2_433_557, gain: 1, loopStart: 24, loopEnd: 120 },
         projectsScore: { path: "/assets/audio/projects/transition.m4a", bytes: 566_830, gain: 1 },
         projects: { path: "/assets/audio/projects/theme.m4a", bytes: 2_434_193, gain: 1, loopStart: 24, loopEnd: 120 },
+        contactScore: { path: "/assets/audio/contact/transition.m4a", bytes: 363_438, gain: 1 },
+        contact: { path: "/assets/audio/contact/theme.m4a", bytes: 2_433_856, gain: 1, loopStart: 24, loopEnd: 120 },
     } satisfies Record<CueId, CueFile>,
 
     /** The musical grid, in seconds after ENTER. */
@@ -87,9 +94,9 @@ export const SOUNDTRACK = {
     preferenceKey: "nr-portfolio:sound",
 
     /**
-     * The music each chapter plays at rest. 4C: About has its theme, S7: Skills too, and now Projects; the chapter not built yet keeps Arrival's.
+     * The music each chapter plays at rest: every chapter has its own theme.
      */
-    scenes: { arrival: "bed", about: "about", skills: "skills", projects: "projects", contact: "bed" } satisfies Record<ChapterId, CueId>,
+    scenes: { arrival: "bed", about: "about", skills: "skills", projects: "projects", contact: "contact" } satisfies Record<ChapterId, CueId>,
 
     /**
      * 4C: the Arrival-to-About score and its hand-overs (seconds). The score starts with the transition's clock and, while it plays, is that
@@ -115,6 +122,13 @@ export const SOUNDTRACK = {
      */
     projectsScore: { settle: 8, outAt: 4, outFade: 5.5, themeAt: 22, themeFade: 3, skipFade: 0.8, themeSkipFade: 1.2 },
     /**
+     * The Projects-to-Contact score, on the same terms again. It starts on a bar line of the Projects theme, which gives way early (`outAt`
+     * to `outAt + outFade`), while the worlds draw together; picture and score are one clock from `settle` on, before the astronaut comes
+     * into view and well before the high note. The Contact theme enters on the bar line at `themeAt`, on the chord the score ends with, and
+     * the score is gone when the picture comes to rest: nothing of it plays on over the page.
+     */
+    contactScore: { settle: 7, outAt: 1.5, outFade: 4, themeAt: 16, themeFade: 2.5, skipFade: 0.8, themeSkipFade: 1.2 },
+    /**
      * 4C perf: a stall of the page while the score plays (a long main-thread task or a long GPU-process task: no frame is drawn, but the
      * audio runs on). A gap between two frames of more than `gap` s and more than `factor` times the page's usual frame gap, after which
      * the score is more than `ahead` s ahead of the picture, is a stall. A dropped frame or two is not, and neither is a page that is
@@ -129,5 +143,6 @@ export const SOUNDTRACK = {
         on: "Sound on",
         off: "Sound off",
         unavailable: "Sound unavailable",
+        waiting: "Sound is on. It starts with your first click or key press.",
     },
 } as const;
