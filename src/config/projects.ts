@@ -21,8 +21,8 @@ export const NEBULA = {
     w: 1720,
     h: 968,
     /** Light of the strands and of the gas between them. */
-    strands: 0.66,
-    gas: 0.4,
+    strands: 0.5,
+    gas: 0.42,
     /** How far the gas moves along its own currents before it is renewed (design px), and in how many seconds. */
     flow: { reach: 15, seconds: 17 },
 } as const;
