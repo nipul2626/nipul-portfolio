@@ -1,6 +1,6 @@
 import { aboutPreview, TRANSITION_SECONDS } from "./about";
+import { ABOUT_TO_SKILLS } from "./aboutToSkills";
 import { ARRIVAL_CAMERA } from "./arrival";
-import { skillsPreview } from "./skills";
 
 export type ChapterId = "arrival" | "about" | "skills" | "projects" | "contact";
 
@@ -37,15 +37,17 @@ export const isChapterId = (value: string): value is ChapterId => value in chapt
  * Chapters whose 3D world and interface are finished. Selecting any other chapter (nav, hash, buttons) keeps the visitor where they are
  * and shows a short notice instead of an empty scene. When a chapter is completed, add its id here (and register its scene in chapterScenes.ts).
  */
-export const READY_CHAPTERS: readonly ChapterId[] = ["arrival", "about"];
+export const READY_CHAPTERS: readonly ChapterId[] = ["arrival", "about", "skills"];
 
-export const isChapterReady = (id: ChapterId) => READY_CHAPTERS.includes(id) || (id === "about" && aboutPreview()) || (id === "skills" && skillsPreview());
+export const isChapterReady = (id: ChapterId) => READY_CHAPTERS.includes(id) || (id === "about" && aboutPreview());
 
 /** Phase 4: how long the director's transition between two chapters lasts, in seconds. */
 export function transitionSeconds(from: ChapterId, to: ChapterId, reducedMotion: boolean): number {
   if (reducedMotion) return TRANSITION_SECONDS.reduced;
   if (from === "arrival" && to === "about") return TRANSITION_SECONDS.arrivalToAbout;
   if (from === "about" && to === "arrival") return TRANSITION_SECONDS.aboutToArrival;
+  if (from === "about" && to === "skills") return ABOUT_TO_SKILLS.seconds;
+  if (from === "skills" || to === "skills") return ABOUT_TO_SKILLS.fade;
   return TRANSITION_SECONDS.fallback;
 }
 
