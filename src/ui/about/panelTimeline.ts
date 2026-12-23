@@ -57,8 +57,11 @@ export function attachPanelTimeline(root: HTMLElement): () => void {
     };
 
     const sync = () => {
-        const { direction, elapsed, duration, reduced } = aboutTransition();
-        const next: Mode | null = direction === "in" ? (reduced ? "fade-in" : "in") : direction === "out" ? (reduced ? "fade-out" : "out") : null;
+        const { direction, other, elapsed, duration, reduced } = aboutTransition();
+        // S5: to Skills the words come apart where they stand (three/scenes/about/collapse/PanelMatter.tsx); back from it they fade in.
+        const plain = reduced || (direction === "in" && other !== "arrival");
+        const next: Mode | null =
+            direction === "in" ? (plain ? "fade-in" : "in") : direction === "out" && (reduced || other !== "skills") ? (plain ? "fade-out" : "out") : null;
         if (next !== mode) {
             clear();
             if (next) {
