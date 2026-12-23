@@ -4,7 +4,7 @@
  * design-pixel rectangle a pass covers (x, y, width, height), y running down.
  */
 import { FIELD_GLSL } from "../transition/fields";
-import { DISSOLVE_GLSL, SURFACE_EDGE_GLSL } from "../collapse/dissolve";
+import { DISSOLVE_GLSL, DRAWN_GLSL } from "../collapse/dissolve";
 import { KNOTS } from "./nebulaGuides";
 
 /** Full-screen triangle pair for the offscreen passes. */
@@ -416,7 +416,7 @@ uniform vec3 uReveal;
 ${FIELD_GLSL}
 ${READABILITY}
 ${DISSOLVE_GLSL}
-${SURFACE_EDGE_GLSL}
+${DRAWN_GLSL}
 varying vec2 vUv;
 vec2 wake(vec2 p, out float lift){
   vec2 d=vec2(0.); lift=0.;
@@ -431,26 +431,40 @@ vec2 wake(vec2 p, out float lift){
   }
   return d;
 }
+// Where the face held the light back, there is none to carry elsewhere (S5: asked for the place the light comes from).
+float heldAt(vec2 p){
+  vec2 q=(p-uOrigin)/uSize;
+  if(q.x<=0.||q.y<=0.||q.x>=1.||q.y>=1.) return 1.;
+  float border=min(min(smoothstep(0.,0.08,q.x),smoothstep(0.,0.08,1.-q.x)),smoothstep(0.,0.25,1.-q.y));
+  return 1.-0.92*uHold*smoothstep(0.18,0.55,texture2D(uData,q).r*border);
+}
 void main(){
   vec2 p=uRect.xy+vec2(vUv.x,1.-vUv.y)*uRect.zw;
   // the matter here is what was a little upstream of the cursor's swirl (the layer itself never moves)
   vec2 uv=vUv; float lift=0.;
   if(uWakeN>0 && p.x>uWakeBox.x && p.y>uWakeBox.y && p.x<uWakeBox.z && p.y<uWakeBox.w){ vec2 d=wake(p,lift); uv-=vec2(d.x,-d.y)/uRect.zw; }
+  // S5: while About falls together, the filaments turn about the centre and are drawn toward it
+  vec2 from=p; float seen=1.;
+  if(uCT>=0.){ from=drawnFrom(p,uRect,seen); vec2 d=from-p; uv+=vec2(d.x,-d.y)/uRect.zw; }
   vec3 light=texture2D(uCloud,uv).rgb;
   if(uNear>0.5){
     // filaments, embers and bloom, held back over the text as the clouds are
-    light+=(texture2D(uLight,uv).rgb+texture2D(uBloom,uv).rgb*uBloomK)*keepAt(p);
+    light+=(texture2D(uLight,uv).rgb+texture2D(uBloom,uv).rgb*uBloomK)*(uCT<0. ? keepAt(p) : mix(min(keepAt(p),keepAt(from)),1.,smoothstep(4.,8.,uCT)));
+    if(uCT>=0.) light*=mix(heldAt(from),1.,smoothstep(5.,7.5,uCT));
     vec2 q=(p-uOrigin)/uSize;
     if(q.x>0.&&q.y>0.&&q.x<1.&&q.y<1.){
       // the photo's own borders are not a silhouette: the hold-back fades out toward them, as the portrait's points do
       float border=min(min(smoothstep(0.,0.08,q.x),smoothstep(0.,0.08,1.-q.x)),smoothstep(0.,0.25,1.-q.y));
-      float inner=texture2D(uData,q).r*border; light*=1.-0.92*uHold*smoothstep(0.18,0.55,inner); }
+      float inner=texture2D(uData,q).r*border; light*=1.-0.92*uHold*(1.-smoothstep(6.,8.5,uCT))*smoothstep(0.18,0.55,inner); }
   }
-  // 4B-5: the clouds go patch by patch (their light becomes particles at this depth), each with an ember rim just before.
   light*=1.+uWakeK.z*min(lift,1.5);
-  vec2 ds=dissolveEdge(birthAt(vec3(p,uLayerDepth), uWin, outsideIn(p)));
-  float lum=max(light.r,max(light.g,light.b));
-  light=light*ds.x+EMBER*ds.y*ds.x*min(lum*3.,1.)*0.8;
+  // S5: the clouds come apart place by place: their faint veils first, the bright filaments last, thread by thread, while their light becomes
+  // particles at this depth (collapse/matter.ts). What is drawn together near the centre shines brighter.
+  if(uCT>=0.){
+    float k=clamp((cloudBirth(vec3(p,uLayerDepth), uWin)-uCT)/CLOUD_FADE,0.,1.);
+    float lum=max(light.r,max(light.g,light.b));
+    light*=k*mix(smoothstep(0.,0.3,lum-0.4*(1.-k)),1.,k)*seen;
+  }
   // 4C: the nebula forms place by place, grain by grain, where its matter arrives, a little hot as it gathers.
   if(uReveal.x<90.){
     float k=clamp((uReveal.x-(aboutForm(p)-uReveal.y))/uReveal.y,0.,1.);
