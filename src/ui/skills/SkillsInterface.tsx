@@ -69,6 +69,8 @@ export function SkillsInterface({ leaving }: { leaving: boolean }) {
     const root = useRef<HTMLDivElement>(null);
     const entered = useSkills((s) => s.entered);
     const goTo = useExperience((s) => s.goTo);
+    // To Projects the words come apart with everything else (three/scenes/skills/leaving.ts); to any other chapter they fade.
+    const falling = useExperience((s) => s.from === "skills" && s.to === "projects" && !s.reducedMotion);
     const [size, setSize] = useState(() => ({ w: window.innerWidth, h: window.innerHeight }));
     const layout = skillsLayout(size.w, size.h);
 
@@ -107,7 +109,7 @@ export function SkillsInterface({ leaving }: { leaving: boolean }) {
     } as CSSProperties;
 
     return (
-        <div ref={root} className="skills" style={style} data-mode={layout.mode} data-named={layout.named ? "" : undefined} data-entered={entered ? "" : undefined} inert={leaving} aria-hidden={leaving || undefined}>
+        <div ref={root} className="skills" style={style} data-mode={layout.mode} data-named={layout.named ? "" : undefined} data-entered={entered ? "" : undefined} data-falling={falling ? "" : undefined} inert={leaving} aria-hidden={leaving || undefined}>
             <div className="skills-column">
                 <header className="skills-intro" data-quiet="intro">
                     <p className="skills-index">
