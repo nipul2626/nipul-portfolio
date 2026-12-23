@@ -1,3 +1,4 @@
+import type { ChapterId } from "@/config/chapters";
 import { transition, useExperience } from "@/state/experience";
 import { reviewParams } from "@/three/scenes/arrival/review";
 
@@ -8,12 +9,13 @@ import { reviewParams } from "@/three/scenes/arrival/review";
  */
 export type AboutDirection = "in" | "out" | null;
 
-export function aboutTransition(): { direction: AboutDirection; elapsed: number; duration: number; reduced: boolean } {
+/** `other`: the chapter About is coming from or going to. S5: only with Arrival does the storyboard play. */
+export function aboutTransition(): { direction: AboutDirection; other: ChapterId; elapsed: number; duration: number; reduced: boolean } {
     const { from, to, reducedMotion } = useExperience.getState();
     let direction: AboutDirection = null;
     if (from !== to && to === "about") direction = "in";
     else if (from !== to && from === "about") direction = "out";
-    return { direction, elapsed: transition.elapsed, duration: transition.duration, reduced: reducedMotion };
+    return { direction, other: direction === "in" ? from : to, elapsed: transition.elapsed, duration: transition.duration, reduced: reducedMotion };
 }
 
 declare global {
