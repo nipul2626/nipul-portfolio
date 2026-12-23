@@ -107,8 +107,8 @@ function PrepareLayer() {
   const intro = useExperience((s) => s.intro);
   const ids = useMemo(() => (Object.keys(CHAPTER_PREPARE) as ChapterId[]).filter(isChapterReady), []);
   useLayoutEffect(() => {
-    ids.forEach(holdChapterStart);
-    return () => ids.forEach(releaseChapterStart);
+    ids.forEach((id) => holdChapterStart(id));
+    return () => ids.forEach((id) => releaseChapterStart(id));
   }, [ids]);
   if (intro !== "done") return null;
   return (
