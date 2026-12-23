@@ -3,7 +3,7 @@
  * cleaned photo, relief and feature weight from the data picture. Like Arrival's own shaders, colours are written as display values
  * (no tone mapping), so the portrait sits in the same colour world as the rest of the scene.
  */
-import { DISSOLVE_GLSL, PARTICLE_GLSL } from "../collapse/dissolve";
+import { DISSOLVE_GLSL, PARTICLE_GLSL, SLOT_BASE } from "../collapse/dissolve";
 import { REPEL_WIDTH } from "./repel";
 import { FIELD_GLSL } from "../transition/fields";
 import { FORMATION } from "@/config/about";
@@ -87,6 +87,7 @@ uniform float uPx;         // device px per design px on screen
 uniform float uSparkle;    // 1 for the additive sparkle population
 uniform float uFormFade;   // reduced motion: the whole portrait cross-fades instead of forming
 uniform vec2 uWin;         // 4B-5: the portrait's collapse window
+uniform float uShare;      // S5: how much of it is caught by the disc
 // 4B-R1: the cursor's repulsion (portrait/repel.ts): this point's offset from its reference, design px (z toward the camera).
 uniform highp sampler2D uRepel;
 uniform float uRepelOn;    // 0 while every point rests at its reference: the offset is then not read at all
@@ -97,7 +98,11 @@ varying vec3 vColour;
 varying float vAlpha;
 varying float vFeature;
 // 4B-5: the portrait comes apart in the order it formed: the dissolve band first, then shoulders, hair and cheeks, the eyes last.
-float portraitBirth(float rank, vec3 q) { return uWin.x + (uWin.y - uWin.x) * clamp(0.85 * rank + 0.15 * dissolveNoise(q), 0.0, 1.0); }
+// S5: its loose edge goes first, the side toward the hole before the far one, eyes and mouth last.
+float portraitBirth(float rank, float feature, vec3 q) {
+  float away = clamp((length(q.xy - uCHole.xy) - 130.0) / 620.0, 0.0, 1.0);
+  return uWin.x + (uWin.y - uWin.x) * clamp(0.5 * rank + 0.44 * away + 0.05 * feature + 0.24 * dissolveNoise(q) - 0.1, 0.0, 1.0);
+}
 
 void main() {
   vec2 aUv = position.xy;
@@ -119,6 +124,12 @@ void main() {
     p += formScatter(aSeed) * (1.0 - focus);
   }
   float d = uDepth - mix(texture2D(uData, from).g, depth, max(fs, 0.0)) * uRelief;
+  // S5: before anything leaves, the portrait leans toward the centre: its loose edge first, the features hardly at all.
+  float birth = 0.0;
+  if (uCT >= 0.0) {
+    birth = portraitBirth(aRank, feature, vec3(p, d));
+    p += lean(p, min(uCT, birth), mix(0.12, 1.0, (1.0 - feature) * (1.0 - smoothstep(0.1, 0.7, aRank)))) * (0.75 + 0.5 * hashF(aSeed * 17.3));
+  }
   vec3 rep = vec3(0.0);
   if (uRepelOn > 0.5) {
     int id = gl_VertexID + uRepelBase;
@@ -155,21 +166,19 @@ void main() {
   if (uFormT < 90.0 && aForm.w <= 0.0) formed *= smoothstep(0.0, 0.2, uFormT - aForm.z);
   vAlpha = m.z * formed * smoothstep(0.0, 0.35, border) * (uSparkle > 0.5 ? 0.55 + 0.45 * sin(6.2831853 * (uTime / (2.3 + aSeed * 3.1) + aSeed * 5.0)) : 1.0);
   float size = uSprite * mix(1.0, 0.8, feature) * (uSparkle > 0.5 ? 1.35 : 1.0);
-  // 4B-5: this buffer becomes the portrait's particles (no second copy): each point falls once its moment comes.
+  // 4B-5, S5: this buffer becomes the portrait's particles (no second copy): each point leaves from its own place on the face.
   if (uCT >= 0.0) {
-    if (uSparkle > 0.5) vAlpha *= 1.0 - smoothstep(0.0, 0.4, uCT);
-    else {
-      float birth = portraitBirth(aRank, vec3(p, d));
-      if (uCT >= birth) {
-        float slot = survivorSlot(), heat;
-        vec4 f = infall(vec3(p, d), birth, aSeed * 977.0, slot >= 0.0 ? 1.0 : 0.0, slot, heat);
-        gl_Position = projectionMatrix * modelViewMatrix * vec4(undolly(designToWorld(f.xy, f.z)), 1.0);
-        vColour = heated(vColour, heat, slot, aSeed);
-        vAlpha *= f.w;
-        size = mix(size, 1.6, heat);
-        d = f.z;
-      } else vColour += EMBER * (1.0 - smoothstep(0.0, EDGE, birth - uCT)) * 0.9;
-    }
+    if (uSparkle > 0.5) vAlpha *= 1.0 - smoothstep(0.5, 3.0, uCT);
+    else if (uCT >= birth) {
+      float seed = aSeed * 977.0, heat, u;
+      float slot = slotOf(float(gl_VertexID), ${SLOT_BASE.portrait}.0, uShare);
+      vec4 f = infall(vec3(p, d), birth, seed, slot, heat, u);
+      gl_Position = projectionMatrix * modelViewMatrix * vec4(undolly(designToWorld(f.xy, f.z)), 1.0);
+      vColour = heated(vColour, heat, seed, f.xy);
+      vAlpha *= f.w * mix(1.0, 0.55, heat);
+      size = mix(size, 1.5, heat);
+      d = f.z;
+    } else vColour += EMBER * (1.0 - smoothstep(0.0, EDGE, birth - uCT)) * 0.6;
   }
   gl_PointSize = max(1.0, size * uPx * (uDepth / d));
 }
