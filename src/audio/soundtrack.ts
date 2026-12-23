@@ -29,6 +29,7 @@
  * seconds (`SCORES`, `startScore`). The Skills theme follows on the last bar line, loops, and belongs to the chapter like About's.
  *
  * Projects: Skills to Projects works exactly like About to Skills (one more entry in `SCORES`), and Projects has its looping theme.
+ * While a project is visited, that theme goes on, and projectArrangement.ts lays the project's own layers over it, on this same bus.
  *
  * The approved files play unaltered at unity gain. The safety clipper is bit-transparent below -1 dBFS (the masters peak at -1.5 dBTP);
  * it only rounds off a sum of two cues that could pass full scale, and it adds no latency (a compressor would add both delay and gain).
@@ -37,6 +38,7 @@ import { SOUNDTRACK, type CueFile, type CueId } from "@/config/soundtrack";
 import { isChapterReady, type ChapterId } from "@/config/chapters";
 import { transition, useExperience, type IntroKind } from "@/state/experience";
 import { audioFileEnded, expectAudioFile } from "@/state/loadProgress";
+import { bindDesk, follow as followProject, themeOut } from "./projectArrangement";
 
 const S = SOUNDTRACK;
 const EPS = 1e-4;
@@ -438,7 +440,7 @@ function play(cue: CueId, at: number, offset: number, fadeIn: number, always = f
         gain.gain.linearRampToValueAtTime(level, when + fadeIn);
     } else gain.gain.value = level;
     src.connect(gain);
-    gain.connect(bus);
+    gain.connect(cue === "projects" ? themeOut(ctx, bus) : bus);
     src.start(when, Math.max(0, from));
     const voice: Voice = { cue, src, gain, at: when, zero: at - offset };
     src.onended = () => {
@@ -785,6 +787,7 @@ function startTheme(cue: CueId, at: number, fade: number, resume = false) {
     const zero = themeZero[cue];
     const voice = play(cue, at, resume && zero !== undefined && zero < at ? at - zero : 0, fade, true);
     if (voice) themeZero[cue] = voice.zero;
+    if (voice && cue === "projects") followProject("late");
 }
 
 /**
@@ -948,6 +951,7 @@ function chapterMusicOn(): boolean {
     if (theme === "bed") return false;
     stopThemes(theme, now, S.toggleFade);
     startTheme(theme, now, S.score.themeFade, true);
+    if (theme === "projects") followProject("join");
     rampMaster(1, now, S.toggleFade);
     return true;
 }
@@ -967,6 +971,9 @@ function preloadNextMusic(chapter: ChapterId) {
         void load("projects");
     }
 }
+
+/** Projects: what the arrangement over its theme needs of the engine. */
+bindDesk(() => (ctx && bus ? { ctx, bus, themeZero: themeZero.projects, wanted: wanted() } : null), decode);
 
 /** A chapter transition starts (the store's `to` changes). */
 function chapterTransitionStarts(from: ChapterId, to: ChapterId, reduced: boolean) {
