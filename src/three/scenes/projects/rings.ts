@@ -49,14 +49,18 @@ export function ringProfile(seed: number): THREE.DataTexture {
 
 /** The ring's plane in view space (x right, y up, z toward the eye): its normal and two directions in it. */
 export function ringPlane(spec: RingSpec) {
-    const c = Math.cos(-spec.roll);
-    const s = Math.sin(-spec.roll);
+    return tipRing({ n: new THREE.Vector3(), u: new THREE.Vector3(), v: new THREE.Vector3() }, spec.tilt, spec.roll);
+}
+
+/** The same, written into a plane that is already in use. */
+export function tipRing(to: { n: THREE.Vector3; u: THREE.Vector3; v: THREE.Vector3 }, tilt: number, roll: number) {
+    const c = Math.cos(-roll);
+    const s = Math.sin(-roll);
     // Tipped toward the eye: its near half is seen below the world's middle.
-    const n = new THREE.Vector3(0, Math.cos(spec.tilt), Math.sin(spec.tilt));
-    const v = new THREE.Vector3(0, -Math.sin(spec.tilt), Math.cos(spec.tilt));
-    const u = new THREE.Vector3(1, 0, 0);
-    for (const a of [n, v, u]) a.set(a.x * c - a.y * s, a.x * s + a.y * c, a.z);
-    return { n, u, v };
+    to.n.set(-Math.cos(tilt) * s, Math.cos(tilt) * c, Math.sin(tilt));
+    to.v.set(Math.sin(tilt) * s, -Math.sin(tilt) * c, Math.cos(tilt));
+    to.u.set(c, s, 0);
+    return to;
 }
 
 export const RING_MATERIAL: THREE.ShaderMaterialParameters = {
@@ -78,8 +82,9 @@ uniform vec3 uN, uU, uV, uSun, uIn, uOut;
 uniform vec2 uRingR;
 uniform vec4 uD;          // body, light, turn (rad), seed
 uniform vec2 uForm;       // how much of it has gathered (0..1), the light on it
-uniform float uPxR, uTime;
+uniform float uPxR, uTime, uKind;   // 0 dust, 1 lines, 2 modules
 varying vec2 vQ;
+float hair(float d, float w) { float f = fwidth(d) + 1e-5; return clamp((w - abs(d)) / f + 0.5, 0.0, 1.0) * min(1.0, w * 2.0 / f); }
 float h1(vec2 p) { vec3 q = fract(vec3(p.xyx) * 0.1031); q += dot(q, q.yzx + 33.33); return fract((q.x + q.y) * q.z); }
 void main() {
   vec3 P = vec3(vQ, -(uN.x * vQ.x + uN.y * vQ.y) / uN.z);
@@ -107,6 +112,24 @@ void main() {
   float phase = 0.62 + 0.75 * pow(0.5 + 0.5 * dot(normalize(P), uSun), 2.0);
   vec3 c = mix(uIn, uOut, smoothstep(0.1, 0.9, x + (p.b - 0.5) * 0.5));
   vec3 light = c * (shine * phase * uD.y + grain * 2.4) * (0.10 + 0.90 * shadow) + c * c * pow(shine, 3.0) * 0.9 * shadow;
+  if (uKind > 0.5) {
+    float L = 0.0, mist = 0.0; dens = 0.0;
+    for (int i = 0; i < 5; i++) {
+      float k = float(i), at = 0.06 + 0.22 * k + 0.05 * sin(k * 5.3), d = x - at, n = 2.0 + mod(k * 2.0, 3.0), dir = mod(k, 2.0) < 0.5 ? 1.0 : -1.0;
+      if (uKind < 1.5) {
+        // A line, and pulses that run along it, each with a long tail.
+        float run = pow(fract(dir * lap * n + uTime * (0.030 + 0.008 * k) + k * 0.37), 11.0);
+        L += hair(d, 0.0045) * (0.30 + 2.6 * run); mist += exp(-d * d * 1300.0) * (0.05 + 0.30 * run);
+      } else {
+        // Lanes of short pieces: some long, some missing, whole groups of them bright in turn.
+        float c = lap * (22.0 + 9.0 * k) + k * 3.7, id = floor(c), h = h1(vec2(id, k + uD.w)), f = fract(c);
+        float piece = smoothstep(0.06, 0.06 + fwidth(c), f) * (1.0 - smoothstep(0.58 + 0.34 * h, 0.58 + 0.34 * h + fwidth(c), f)) * step(0.32, h);
+        float on = 0.35 + 1.5 * pow(0.5 + 0.5 * sin(uTime * (0.5 + 0.3 * h) + id * 0.7 + k * 2.0), 5.0);
+        L += (hair(d, 0.030 - 0.004 * k) - 0.72 * hair(d, 0.020 - 0.003 * k)) * piece * on + hair(d - 0.1, 0.002) * 0.25; mist += exp(-d * d * 420.0) * piece * on * 0.06;
+      }
+    }
+    light = c * (L * 1.5 + mist) * uD.y * (0.35 + 0.65 * shadow) + vec3(1.0) * max(L - 1.4, 0.0) * 0.4 * uD.y;
+  }
   // It gathers from one side round to the other, thin first.
   float round_ = fract((an + 1.9) * 0.15915494), sweep = uForm.x * 1.35 - round_ * 0.95 - (1.0 - uForm.x) * 0.3 * h1(cell + 5.0);
   float rim = smoothstep(0.0, 1.5 * fwidth(x) + 0.004, x) * (1.0 - smoothstep(1.0 - 1.5 * fwidth(x) - 0.004, 1.0, x));
