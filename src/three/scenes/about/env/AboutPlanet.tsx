@@ -4,13 +4,15 @@ import { useEffect, useMemo, useRef } from "react";
 import { useFrame, useLoader, useThree } from "@react-three/fiber";
 import * as THREE from "three";
 import { ABOUT_PLANET, ENVIRONMENT, PLANET_RATE } from "@/config/about";
+import { ABOUT_TO_SKILLS } from "@/config/aboutToSkills";
 import { ASSETS, MOTION, PXU, designToWorld } from "@/config/arrival";
 import { framing } from "@/three/scenes/arrival/interaction";
 import { motion, wave } from "@/three/scenes/arrival/motion";
 import { PLANET_FRAG, PLANET_VERT } from "@/three/scenes/arrival/planet.glsl";
 import { PLANET_REST_MATRIX, PLANET_UNIFORMS } from "@/three/scenes/arrival/planetParams";
 import { aboutMotion } from "../clock";
-import { collapseUniforms, DISSOLVE_GLSL, SURFACE_EDGE_GLSL, windowOf } from "../collapse/dissolve";
+import { collapseUniforms, DISSOLVE_GLSL, windowOf } from "../collapse/dissolve";
+import { PLANET_GRADE_GLSL, planetGradeUniforms } from "./planetGrade";
 
 /** Same values as Arrival's Backdrop (hazeLattice), computed here in double precision. */
 function hazeLattice() {
@@ -83,41 +85,38 @@ void main(){ vUv=uv; gl_Position=projectionMatrix*modelViewMatrix*vec4(position,
  */
 const SHOW_FRAGMENT = /* glsl */ `
 uniform sampler2D uTex; uniform vec2 uUvMax; uniform vec4 uRect;   // uRect: Arrival-planet design rect this quad shows
-uniform vec3 uC; uniform float uHalo, uGrade, uOpacity, uRpx;
-uniform vec3 uGradeK;  // shadow, limb, sunrise
+uniform vec3 uC; uniform float uHalo, uOpacity, uRpx;
 uniform vec4 uQuad;    // the quad's About design rect (4B-5: the collapse dissolves the globe where it stands)
 uniform vec3 uAP;      // About's globe: centre and radius (design px)
-uniform float uPDepth;
 uniform vec2 uWin;
 ${DISSOLVE_GLSL}
-${SURFACE_EDGE_GLSL}
+${PLANET_GRADE_GLSL}
 varying vec2 vUv;
-const vec2 SUN=vec2(865.0,355.5);
 void main(){
   vec3 c=texture2D(uTex, vUv*uUvMax).rgb;
   vec2 p=uRect.xy+vec2(vUv.x,1.-vUv.y)*uRect.zw;
   vec2 q=(p-uC.xy)/uC.z; float d=length(q);
-  vec2 sd=normalize(vec2(SUN.x-uC.x, uC.y-SUN.y)); vec2 qn=vec2(q.x,-q.y)/max(d,1e-4);
-  float lit=smoothstep(-0.1,0.75,dot(qn,sd));
-  // About grade: the shadow side darkens, the orange limb strengthens, the sunrise core softens
-  float interior=smoothstep(0.97,0.7,d);
-  vec3 g=c*mix(1.,uGradeK.x,interior*(1.-lit));
-  float limb=exp(-pow((d-1.)*uC.z/26.,2.))*(0.35+0.65*lit);
-  g+=g*vec3(1.0,0.55,0.25)*limb*(uGradeK.y-1.);
-  float sun=exp(-length(p-SUN)/110.);
-  g=mix(g,g*uGradeK.z,sun);
-  c=mix(c,g,uGrade);
+  c=planetGrade(c,q);
   // opaque disc (anti-aliased over about a pixel); outside it only the glow above the space colour is added
   float cover=1.-smoothstep(1.-1.2/uRpx,1.+0.4/uRpx,d);
   vec3 glow=max(c-vec3(0.035,0.03,0.07),0.)*(1.-smoothstep(1.,uHalo,d));
   vec3 rgb=mix(glow,c,cover);
-  // 4B-5: the limb tears first, the face of the globe last; each patch at its depth on the sphere.
-  vec2 ap=uQuad.xy+vec2(vUv.x,1.-vUv.y)*uQuad.zw;
-  float rho=length(ap-uAP.xy)/uAP.z;
-  float pd=rho<1.? uPDepth-sqrt(1.-rho*rho)*uAP.z*${PXU.toFixed(8)}*uPDepth : uPDepth;
-  vec2 ds=dissolveEdge(birthAt(vec3(ap,pd), uWin, 1.-min(rho,1.)));
-  if(ds.x<0.5) discard;
-  rgb+=EMBER*ds.y*1.4*cover;
+  // S5: the globe leaves piece by piece, each cell whole (collapse/matter.ts PIECES draws it from there), an ember line opening round it
+  // first; its air goes with the limb beneath.
+  if(uCT>=0.){
+    vec2 ap=uQuad.xy+vec2(vUv.x,1.-vUv.y)*uQuad.zw;
+    vec2 rim=uAP.xy+(ap-uAP.xy)/max(1.,length(ap-uAP.xy)/uAP.z);
+    vec2 cell=cellOf(rim);
+    float left=cellBirth(cellSite(cell), uWin, uAP)-uCT;
+    // the air has no pieces: it thins out over the part of the limb that is going
+    rgb*=mix(smoothstep(-0.5,1.1,cellBirth(rim, uWin, uAP)-uCT),1.,cover);
+    if(left<=0. && cover>0.) { rgb=vec3(0.); cover=0.; }
+    if(left>0. && left<0.5 && cover>0.){
+      vec2 other=cellOf(rim+0.9*vec2(1.,0.))-cell, below=cellOf(rim+0.9*vec2(0.,1.))-cell;
+      float line=step(0.5,abs(other.x)+abs(other.y)+abs(below.x)+abs(below.y));
+      rgb+=EMBER*line*(1.-left/0.5)*1.1*cover;
+    }
+  }
   gl_FragColor=vec4(rgb*uOpacity, cover*uOpacity);
 }
 `;
@@ -234,13 +233,11 @@ export function AboutPlanet() {
                 uRect: { value: new THREE.Vector4() },
                 uC: { value: new THREE.Vector3(ABOUT_PLANET.arrival.x, ABOUT_PLANET.arrival.y, ABOUT_PLANET.arrival.r) },
                 uHalo: { value: ABOUT_PLANET.halo },
-                uGrade: { value: 1 },
-                uGradeK: { value: new THREE.Vector3(ABOUT_PLANET.grade.shadow, ABOUT_PLANET.grade.limb, ABOUT_PLANET.grade.sunrise) },
+                ...planetGradeUniforms,
                 uOpacity: { value: 1 },
                 uRpx: { value: 500 },
                 uQuad: { value: new THREE.Vector4() },
                 uAP: { value: new THREE.Vector3() },
-                uPDepth: { value: ENVIRONMENT.depth.planet },
                 uWin: { value: windowOf("planet") },
                 ...collapseUniforms,
             },
@@ -269,6 +266,13 @@ export function AboutPlanet() {
     useFrame(() => {
         const P = planetState;
         const A = ABOUT_PLANET.arrival;
+        // S5: the last piece has gone: the globe is not drawn any more (its pieces keep its last picture).
+        const m = mesh.current;
+        if (!m) return;
+        if (collapseUniforms.uCT.value > ABOUT_TO_SKILLS.windows.planet[1] + 0.1) {
+            m.visible = false;
+            return;
+        }
         // The turn is the integral of the rate, so a change of speed never jumps.
         const rate = P.driven ? P.rate : PLANET_RATE.settled;
         const deg = THREE.MathUtils.radToDeg(rate * aboutMotion.step);
@@ -283,8 +287,6 @@ export function AboutPlanet() {
         const x1 = Math.min(P.x + h, framing.cx + framing.wd / 2);
         const y0 = Math.max(P.y - h, framing.cy - framing.hd / 2);
         const y1 = Math.min(P.y + h, framing.cy + framing.hd / 2);
-        const m = mesh.current;
-        if (!m) return;
         if (x1 <= x0 || y1 <= y0 || P.opacity <= 0) {
             m.visible = false;
             return;
@@ -344,7 +346,7 @@ export function AboutPlanet() {
         const s = pass.show.uniforms;
         (s.uUvMax.value as THREE.Vector2).set(w / allocW, hh / allocH);
         (s.uRect.value as THREE.Vector4).set(ax, ay, w / uScale, hh / uScale);
-        s.uGrade.value = P.grade;
+        planetGradeUniforms.uGrade.value = P.grade;
         s.uOpacity.value = P.opacity;
         s.uRpx.value = P.r * devPerDesign;
         (s.uQuad.value as THREE.Vector4).set(qx0, qy0, qw, qh);
