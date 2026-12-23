@@ -9,6 +9,8 @@ import { SKY_MATERIAL } from "../env/Sky";
 import { NEBULA_MATTER_MATERIAL } from "../transition/NebulaMatter";
 import { TEXT_MATTER_MATERIAL } from "../transition/TextMatter";
 import { COPY_MATERIALS } from "../transition/copies";
+import { MATTER_MATERIALS } from "../collapse/matter";
+import { PANEL_MATTER_MATERIAL } from "../collapse/PanelMatter";
 
 /**
  * Phase 4C perf: every shader program About draws with, in the groups the preparation compiles them in (AboutPrepare.tsx).
@@ -22,7 +24,9 @@ import { COPY_MATERIALS } from "../transition/copies";
  * first part) and against a scene without lights (once Arrival's world is hidden), because three.js keys a program by the lights in view
  * when it is first used, even for a shader that does not read them.
  *
- * Not listed: the development-only collapse (?aboutCollapse=1) and the development performance overlay (?aboutPerf=1).
+ * S5: the matter About falls apart into on the way to Skills is compiled here too, long before it is needed.
+ *
+ * Not listed: the development performance overlay (?aboutPerf=1).
  */
 export interface ProgramGroup {
     name: string;
@@ -55,5 +59,10 @@ export const ABOUT_PROGRAMS: ProgramGroup[] = [
             COPY_MATERIALS.front,
             TEXT_MATTER_MATERIAL,
         ],
+    },
+    {
+        name: "falling matter",
+        target: "screen",
+        specs: [MATTER_MATERIALS.ridges, MATTER_MATERIALS.rocks, MATTER_MATERIALS.planet, MATTER_MATERIALS.pieces, MATTER_MATERIALS.clouds, PANEL_MATTER_MATERIAL],
     },
 ];
