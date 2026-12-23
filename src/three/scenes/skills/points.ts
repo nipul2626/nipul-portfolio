@@ -57,6 +57,7 @@ ${VIEW_GLSL}
 ${GUIDE_GLSL}
 uniform float uTime, uTau, uInc, uRoll, uShadowR, uPx;
 uniform float uDiscIn, uRingIn, uDustIn, uFieldIn;
+uniform float uDrain;   // leaving for Projects: how far loose matter has been drawn in (0 at rest)
 uniform vec4 uOrbit;    // main orbit: rx, ry, roll, turn
 uniform vec4 uHover;    // the hovered body: place, radius, strength
 uniform vec4 uSelect;   // the selected body: place, radius, strength of the beam
@@ -158,6 +159,14 @@ void main() {
     p = vec2(cos(ang), sin(ang)) * (rr + aA.z * 5.0 * (1.0 - 0.4 * t));
     light *= smoothstep(0.0, 0.2, t) * (1.0 - smoothstep(0.93, 1.0, t)) * uSelect.w * (0.4 + 0.9 * t);
     col = mix(fire(0.8 + 0.2 * aA.w), violet(0.8), smoothstep(0.55, 1.0, t) * step(0.55, aA.w));
+  }
+  if (uDrain > 0.0 && aKind > 1.5) {
+    // Drawn in: each grain in its turn, on a tightening spiral, brighter as it nears the disc.
+    float r0 = length(p), k = clamp(uDrain * 1.55 - 0.55 * fract(aB.z * 3.3 + r0 / 900.0), 0.0, 1.0);
+    float r1 = mix(r0, uShadowR * 0.9, k * k), turn = 1.5 * log(max(r0, 1.0) / max(r1, 1.0));
+    float c = cos(turn), s2 = sin(turn);
+    p = vec2(c * p.x - s2 * p.y, s2 * p.x + c * p.y) * r1 / max(r0, 1.0);
+    light *= (1.0 + 1.6 * k) * (1.0 - smoothstep(0.86, 1.0, k));
   }
   float s = size * uPx;
   vCol = col * light * min(1.0, s * s / 1.44);
