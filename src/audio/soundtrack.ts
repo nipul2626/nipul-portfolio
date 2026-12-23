@@ -24,11 +24,15 @@
  * About's theme enters as it resolves. A skip, SOUND ON or OFF, a hidden tab and reduced motion are handled there; nothing restarts
  * on a re-render or a remount, because no component owns any of it.
  *
+ * S6, S7: About to Skills has its own score the same way, with one difference: it grows out of the About theme that is playing. The theme is
+ * not stopped or restarted; the score starts on one of its bar lines and the picture's clock settles onto the score's within its first
+ * seconds (`SCORES`, `startScore`). The Skills theme follows on the last bar line, loops, and belongs to the chapter like About's.
+ *
  * The approved files play unaltered at unity gain. The safety clipper is bit-transparent below -1 dBFS (the masters peak at -1.5 dBTP);
  * it only rounds off a sum of two cues that could pass full scale, and it adds no latency (a compressor would add both delay and gain).
  */
 import { SOUNDTRACK, type CueFile, type CueId } from "@/config/soundtrack";
-import { isChapterReady } from "@/config/chapters";
+import { isChapterReady, type ChapterId } from "@/config/chapters";
 import { transition, useExperience, type IntroKind } from "@/state/experience";
 import { audioFileEnded, expectAudioFile } from "@/state/loadProgress";
 
@@ -389,11 +393,17 @@ interface Voice {
     src: AudioBufferSourceNode;
     gain: GainNode;
     at: number;
+    /** S6: the context time at which its file position 0 was (or would have been) playing: its phase. */
+    zero: number;
+    /** S6: its fade-out, once planned (context times). */
+    out?: { t0: number; t1: number };
 }
 
-const voices: Record<CueId, Voice | null> = { opening: null, release: null, bed: null, transition: null, about: null };
+const voices: Record<CueId, Voice | null> = { opening: null, release: null, bed: null, transition: null, about: null, skillsScore: null, skills: null };
 /** The context time at which the bed's loop position 0 is (or would be) playing, so a later start keeps its phase. */
 let bedPhase = Number.NaN;
+/** S7: the same for the chapters' themes, so coming back to a chapter goes on with its theme instead of starting it again. */
+const themeZero: Partial<Record<CueId, number>> = {};
 /** A bed waiting for its file. */
 let bedPlan: { at: number } | null = null;
 
@@ -412,11 +422,12 @@ function play(cue: CueId, at: number, offset: number, fadeIn: number, always = f
     let from = offset + (when - at);
     const file: CueFile = S.files[cue];
     if (file.loopStart !== undefined) {
-        const loopStart = Math.min(file.loopStart, buffer.duration - 1);
+        const loopEnd = Math.min(file.loopEnd ?? buffer.duration, buffer.duration);
+        const loopStart = Math.min(file.loopStart, loopEnd - 1);
         src.loop = true;
         src.loopStart = loopStart;
-        src.loopEnd = buffer.duration;
-        if (from >= buffer.duration) from = loopStart + ((from - loopStart) % (buffer.duration - loopStart));
+        src.loopEnd = loopEnd;
+        if (from >= loopEnd) from = loopStart + ((from - loopStart) % (loopEnd - loopStart));
     } else if (from >= buffer.duration) return null;
     const gain = ctx.createGain();
     const level = file.gain;
@@ -427,7 +438,7 @@ function play(cue: CueId, at: number, offset: number, fadeIn: number, always = f
     src.connect(gain);
     gain.connect(bus);
     src.start(when, Math.max(0, from));
-    const voice: Voice = { cue, src, gain, at: when };
+    const voice: Voice = { cue, src, gain, at: when, zero: at - offset };
     src.onended = () => {
         src.disconnect();
         gain.disconnect();
@@ -441,18 +452,27 @@ function play(cue: CueId, at: number, offset: number, fadeIn: number, always = f
 /** Stops a cue at `at` (now by default), with a fade if it is already playing. Its nodes are released when it ends. */
 function stopVoice(cue: CueId, at = 0, fade = 0) {
     const voice = voices[cue];
-    if (!voice || !ctx) return;
     voices[cue] = null;
+    endVoice(voice, at, fade);
+}
+
+/** stopVoice for a voice already let go of (S6: the About theme fading under the score): a later call can end it sooner. */
+function endVoice(voice: Voice | null, at = 0, fade = 0) {
+    if (!voice || !ctx) return;
     const when = Math.max(at, ctx.currentTime);
     try {
         if (fade > 0 && voice.at < when + fade) {
             const param = voice.gain.gain;
             if (typeof param.cancelAndHoldAtTime === "function") param.cancelAndHoldAtTime(when);
             else {
+                // (Where the value cannot be held: what the planned fade-out has left of it by then.)
+                const { t0, t1 } = voice.out ?? { t0: Infinity, t1: Infinity };
+                const left = when <= t0 ? 1 : when >= t1 ? 0 : (t1 - when) / (t1 - t0);
                 param.cancelScheduledValues(when);
-                param.setValueAtTime(S.files[cue].gain, when);
+                param.setValueAtTime(S.files[voice.cue].gain * left, when);
             }
             param.linearRampToValueAtTime(0, when + fade);
+            voice.out = { t0: when, t1: when + fade };
             voice.src.stop(when + fade + 0.02);
         } else voice.src.stop(when);
     } catch {
@@ -620,9 +640,9 @@ function applySoundOn(nowMs: number) {
         rampMaster(1, origin + beat, S.toggleFade);
         return;
     }
-    // 4C: in About, or on the way there, About's music instead of Arrival's.
-    if (aboutMusicOn()) return;
-    stopVoice("about", 0, S.toggleFade);
+    // 4C, S7: in a chapter with its own music, or on the way there, that instead of Arrival's.
+    if (chapterMusicOn()) return;
+    stopThemes("bed", 0, S.toggleFade);
     const at = origin + nextBar(schedulable());
     const bed = voices.bed;
     if (bed && bed.at > at + EPS) stopVoice("bed");
@@ -674,11 +694,57 @@ export function sceneCue(chapter: keyof typeof S.scenes): CueId {
     return S.scenes[chapter];
 }
 
+/** A transition that has its own score (config/soundtrack.ts `score`, `skillsScore`). */
+interface ScoreProfile {
+    from: ChapterId;
+    to: ChapterId;
+    cue: CueId;
+    /** What plays before it and after it. */
+    before: CueId;
+    theme: CueId;
+    themeAt: number;
+    themeFade: number;
+    skipFade: number;
+    themeSkipFade: number;
+    /** On the score's clock: when `before` starts to fade out, and for how long. */
+    outAt: number;
+    outFade: number;
+    /** S6: seconds over which the picture settles onto a score that started on `before`'s bar line; 0: it starts with the picture. */
+    settle: number;
+}
+const SCORES: ScoreProfile[] = [
+    { from: "arrival", to: "about", cue: "transition", before: "bed", theme: "about", outAt: 0, outFade: S.score.bedFade, settle: 0, ...pick(S.score) },
+    { from: "about", to: "skills", cue: "skillsScore", before: "about", theme: "skills", outAt: S.skillsScore.outAt, outFade: S.skillsScore.outFade, settle: S.skillsScore.settle, ...pick(S.skillsScore) },
+];
+function pick({ themeAt, themeFade, skipFade, themeSkipFade }: { themeAt: number; themeFade: number; skipFade: number; themeSkipFade: number }) {
+    return { themeAt, themeFade, skipFade, themeSkipFade };
+}
+
 /**
- * The Arrival-to-About score while it plays: the context time of the score's time 0 (= the transition clock's 0), whether it is in step
+ * The transition's score while it plays: the context time of the score's time 0 (4C: = the transition clock's 0), whether it is in step
  * with the picture, whether a skip has handed over, and until when (performance.now()) the picture may wait for it to be heard.
+ * S6: `join`, when the score was put on another cue's bar line: the picture was at `elapsed` at context time `at`, and `lead` s (behind the
+ * score if positive) are closed over the profile's `settle`. `leaving`: that other cue, still fading out.
  */
-let chapterScore: { origin: number; synced: boolean; skipped: boolean; holdUntil: number; behind: boolean } | null = null;
+let chapterScore: {
+    profile: ScoreProfile;
+    origin: number;
+    synced: boolean;
+    skipped: boolean;
+    holdUntil: number;
+    behind: boolean;
+    join: { at: number; elapsed: number; lead: number } | null;
+    leaving: Voice | null;
+} | null = null;
+
+/** The transition clock that belongs to context time `time`: the score's own, or on its way there (never backwards: `lead` is at most 1 s). */
+function pictureAt(score: NonNullable<typeof chapterScore>, time: number) {
+    if (!score.join) return time - score.origin;
+    const run = time - score.join.at;
+    const x = Math.min(1, Math.max(0, run / score.profile.settle));
+    return score.join.elapsed + run + score.join.lead * x * x * (3 - 2 * x);
+}
+
 /**
  * 4C perf: the transition's first frame has been asked for (the score starts on the next one, once that frame has been drawn: a frame
  * that stalls is then never heard as music running ahead of a still picture), and when the director last asked for the clock.
@@ -688,31 +754,44 @@ let lastFollowMs = 0;
 /** 4C perf: the page's usual gap between two frames in this transition (s; a running average in which a stall counts as at most `factor` usual gaps), 0 until measured. */
 let usualGap = 0;
 
-function scoreTransition(): boolean {
+/** The running transition's score, if it has one (4C: not with reduced motion). */
+function scoreTransition(): ScoreProfile | null {
     const s = useExperience.getState();
-    return s.from === "arrival" && s.to === "about" && !s.reducedMotion && transition.follow === followScore;
+    if (s.reducedMotion || transition.follow !== followScore) return null;
+    return SCORES.find((p) => p.from === s.from && p.to === s.to) ?? null;
 }
 
-/** About's theme from context time `at` (if it is already playing or planned, it is kept). */
-function startTheme(at: number, fade: number) {
-    if (!ctx || voices.about) return;
-    if (!buffers.about) {
-        void load("about").then(() => {
-            if (ctx && wanted() && !voices.about && useExperience.getState().to === "about") startTheme(ctx.currentTime + S.scheduleLead, fade);
+/** The chapters' themes and scores (everything but the opening's cues), except `keep`, end. */
+const CHAPTER_CUES: CueId[] = ["bed", "about", "skills", "transition", "skillsScore"];
+function stopThemes(keep: CueId | null, at: number, fade: number) {
+    for (const cue of CHAPTER_CUES) if (cue !== keep) stopVoice(cue, at, fade);
+}
+
+/**
+ * A chapter's theme from context time `at` (if it is already playing or planned, it is kept). S7: with `resume` it goes on where it would be
+ * had it never stopped (coming back to a chapter); otherwise it starts from its beginning.
+ */
+function startTheme(cue: CueId, at: number, fade: number, resume = false) {
+    if (!ctx || voices[cue]) return;
+    if (!buffers[cue]) {
+        void load(cue).then(() => {
+            if (ctx && wanted() && !voices[cue] && sceneCue(useExperience.getState().to) === cue && !scoreTransition()) startTheme(cue, ctx.currentTime + S.scheduleLead, fade, resume);
         });
         return;
     }
-    play("about", at, 0, fade, true);
+    const zero = themeZero[cue];
+    const voice = play(cue, at, resume && zero !== undefined && zero < at ? at - zero : 0, fade, true);
+    if (voice) themeZero[cue] = voice.zero;
 }
 
 /**
  * Starts the score at transition time `elapsed` and anchors the shared clock to it: at the start of the transition (its first sound
- * `startLead` from now), or joining it part-way (SOUND ON, or after the audio was interrupted). Arrival's theme gives way under it, and
- * About's theme is planned at `themeAt` on its clock. False if the score cannot play now (not decoded yet, or past its end).
+ * `startLead` from now), or joining it part-way (SOUND ON, or after the audio was interrupted). The theme before it gives way under it, and
+ * the next chapter's theme is planned at `themeAt` on its clock. False if the score cannot play now (not decoded yet, or past its end).
  */
-function startScore(elapsed: number): boolean {
-    if (!ctx || !buffers.transition) {
-        void load("transition");
+function startScore(profile: ScoreProfile, elapsed: number): boolean {
+    if (!ctx || !buffers[profile.cue]) {
+        void load(profile.cue);
         return false;
     }
     const at = ctx.currentTime + S.startLead;
@@ -720,20 +799,44 @@ function startScore(elapsed: number): boolean {
     // At the start the picture waits for the first sound; joining part-way the picture never waits: the score enters where the picture
     // will be by then.
     const offset = late ? elapsed + S.startLead : 0;
-    const origin = at - offset;
-    stopVoice("transition");
-    if (!play("transition", at, offset, late ? S.joinFade : 0, late)) {
+    // S6: the theme that is playing keeps its bars, and the score falls in with them: the nearest bar line decides how far (at most 1 s) the
+    // score is ahead of the picture (`lead`) for now.
+    const before = voices[profile.before];
+    const aligned = profile.settle > 0 && before !== null && before.at <= at && offset < profile.outAt + profile.outFade / 2;
+    let lead = 0;
+    if (aligned) {
+        const bar = S.grid.bar;
+        lead = (((at - before.zero - offset) % bar) + bar) % bar;
+        if (lead >= bar / 2) lead -= bar;
+    }
+    const origin = at - offset - lead;
+    const leaving = chapterScore?.leaving ?? null;
+    stopVoice(profile.cue);
+    const first = Math.max(at, origin);
+    if (!play(profile.cue, first, first - origin, late || lead > 0 ? S.joinFade : 0, late)) {
         chapterScore = null;
         return false;
     }
-    chapterScore = { origin, synced: true, skipped: false, holdUntil: performance.now() + (S.startLead + S.startGraceSeconds) * 1000, behind: false };
-    if (voices.bed) stopVoice("bed", at, late ? S.toggleFade : S.score.bedFade);
+    chapterScore = {
+        profile, origin, synced: true, skipped: false, behind: false, leaving,
+        holdUntil: performance.now() + (S.startLead + S.startGraceSeconds) * 1000,
+        join: aligned ? { at, elapsed: offset, lead } : null,
+    };
+    if (before) {
+        const outAt = Math.max(at, origin + profile.outAt);
+        stopVoice(profile.before, outAt, late && !aligned ? S.toggleFade : Math.max(S.toggleFade, origin + profile.outAt + profile.outFade - outAt));
+        chapterScore.leaving = before;
+    }
     bedPlan = null;
-    const themeAt = origin + S.score.themeAt;
-    if (voices.about && voices.about.at > ctx.currentTime + S.scheduleLead) stopVoice("about");
-    if (!voices.about) {
-        if (buffers.about) play("about", Math.max(themeAt, ctx.currentTime + S.scheduleLead), Math.max(0, ctx.currentTime + S.scheduleLead - themeAt), S.score.themeFade, true);
-        else void load("about");
+    const themeAt = origin + profile.themeAt;
+    const soon = ctx.currentTime + S.scheduleLead;
+    const theme = voices[profile.theme];
+    if (theme && theme.at > soon) stopVoice(profile.theme);
+    if (!voices[profile.theme]) {
+        if (buffers[profile.theme]) {
+            const voice = play(profile.theme, Math.max(themeAt, soon), Math.max(0, soon - themeAt), profile.themeFade, true);
+            if (voice) themeZero[profile.theme] = voice.zero;
+        } else void load(profile.theme);
     }
     return true;
 }
@@ -741,24 +844,31 @@ function startScore(elapsed: number): boolean {
 /** The score is not heard any more (SOUND OFF, sound unavailable): it stops, and the picture keeps its own clock from here. */
 function dropScore(fade: number) {
     if (!chapterScore) return;
+    const { profile, leaving } = chapterScore;
     chapterScore = null;
-    stopVoice("transition", 0, fade);
-    if (voices.about && ctx && voices.about.at > ctx.currentTime) stopVoice("about");
+    stopVoice(profile.cue, 0, fade);
+    endVoice(leaving, 0, fade);
+    const theme = voices[profile.theme];
+    if (theme && ctx && theme.at > ctx.currentTime) stopVoice(profile.theme);
 }
 
-/** A skip: the score fades out and About's theme comes in at once (unless it is already playing). */
+/** A skip: the score fades out and the next chapter's theme comes in at once (unless it is already playing). */
 function skipScore() {
     if (!ctx || !chapterScore) return;
+    const { profile, leaving } = chapterScore;
     chapterScore.skipped = true;
+    chapterScore.leaving = null;
     const now = ctx.currentTime + S.scheduleLead;
-    stopVoice("transition", now, S.score.skipFade);
-    if (voices.bed) stopVoice("bed", now, S.score.skipFade);
-    if (voices.about && voices.about.at > now) stopVoice("about");
-    startTheme(now, S.score.themeSkipFade);
+    stopVoice(profile.cue, now, profile.skipFade);
+    stopVoice(profile.before, now, profile.skipFade);
+    endVoice(leaving, now, profile.skipFade);
+    const theme = voices[profile.theme];
+    if (theme && theme.at > now) stopVoice(profile.theme);
+    startTheme(profile.theme, now, profile.themeSkipFade);
 }
 
 /**
- * The transition clock while Arrival becomes About (state/experience.ts `transition.follow`; the director calls it every frame with its
+ * The transition clock while a scored transition runs (Arrival to About, S6: About to Skills; state/experience.ts `transition.follow`; the director calls it every frame with its
  * own capped step). With sound, it is the score's audio clock, as heard (output latency included): the picture waits for the score's
  * first sound (at most a short grace), and if the audio stalls (a hidden tab, the system taking the output) the picture holds with it,
  * then goes on by itself and the score is put back in step when the audio returns. Without sound, or during a skip, it is the frame clock.
@@ -774,13 +884,17 @@ function followScore(elapsed: number, step: number): number {
     // The usual gap learns from every frame, a stalled one counting as at most `factor` usual gaps: one long stall barely moves it, while a
     // page that is slow throughout (even from its first frame) is soon recognised as slow, not as stalling, and the picture follows the score.
     if (gap > 0) usualGap = usualGap === 0 ? Math.min(gap, T.gap) : usualGap * 0.9 + Math.min(gap, T.factor * usualGap) * 0.1;
-    if (!ctx || !wanted()) {
+    const profile = scoreTransition();
+    if (!ctx || !wanted() || !profile) {
         dropScore(S.toggleFade);
         return elapsed + step;
     }
     if (transition.rush > 1) {
         if (chapterScore && !chapterScore.skipped) skipScore();
-        else if (!chapterScore && !voices.about) startTheme(ctx.currentTime + S.scheduleLead, S.score.themeSkipFade);
+        else if (!chapterScore && !voices[profile.theme]) {
+            stopVoice(profile.before, 0, profile.skipFade);
+            startTheme(profile.theme, ctx.currentTime + S.scheduleLead, profile.themeSkipFade);
+        }
         return elapsed + step;
     }
     if (ctx.state !== "running") {
@@ -793,9 +907,9 @@ function followScore(elapsed: number, step: number): number {
         scoreArmed = true;
         return elapsed;
     }
-    if ((!chapterScore || !chapterScore.synced) && !startScore(elapsed)) return elapsed + step;
+    if ((!chapterScore || !chapterScore.synced) && !startScore(profile, elapsed)) return elapsed + step;
     const score = chapterScore!;
-    const heard = heardNow(nowMs) - score.origin;
+    const heard = pictureAt(score, heardNow(nowMs));
     if (heard < elapsed) {
         score.behind = false;
         return nowMs < score.holdUntil ? elapsed : elapsed + step;
@@ -817,10 +931,10 @@ function followScore(elapsed: number, step: number): number {
     return heard;
 }
 
-/** SOUND ON in About, or on the way there: the score (in step with the picture) or About's theme. False: Arrival's music applies. */
-function aboutMusicOn(): boolean {
+/** SOUND ON in a chapter with its own music, or on the way there: the score (in step with the picture) or its theme. False: Arrival's applies. */
+function chapterMusicOn(): boolean {
     if (!ctx) return false;
-    const { to } = useExperience.getState();
+    const theme = sceneCue(useExperience.getState().to);
     const now = ctx.currentTime + S.scheduleLead;
     if (scoreTransition()) {
         // The picture's clock goes on; the score joins it at this point on its next frame (followScore -> startScore).
@@ -828,55 +942,60 @@ function aboutMusicOn(): boolean {
         rampMaster(1, now, S.toggleFade);
         return true;
     }
-    if (to !== "about") return false;
-    stopVoice("bed", now, S.toggleFade);
-    startTheme(now, S.score.themeFade);
+    if (theme === "bed") return false;
+    stopThemes(theme, now, S.toggleFade);
+    startTheme(theme, now, S.score.themeFade, true);
     rampMaster(1, now, S.toggleFade);
     return true;
 }
 
+/** S7: Skills' score and theme are fetched and decoded once the visitor is in About (or on the way), well before they can be needed. */
+function preloadSkillsMusic(chapter: ChapterId) {
+    if ((chapter !== "about" && chapter !== "skills") || !isChapterReady("skills")) return;
+    if (!useExperience.getState().audioAvailable || !audioCtor()) return;
+    void load("skillsScore");
+    void load("skills");
+}
+
 /** A chapter transition starts (the store's `to` changes). */
-function chapterTransitionStarts(from: string, to: string, reduced: boolean) {
+function chapterTransitionStarts(from: ChapterId, to: ChapterId, reduced: boolean) {
     dropScore(S.toggleFade);
     transition.follow = null;
     scoreArmed = false;
     lastFollowMs = 0;
     usualGap = 0;
-    if (from === "arrival" && to === "about" && !reduced) {
+    const profile = SCORES.find((p) => p.from === from && p.to === to);
+    if (profile && !reduced) {
         // The picture follows the score from its first frame; the score itself starts on that frame (followScore).
         transition.follow = followScore;
-        void load("transition");
-        void load("about");
+        void load(profile.cue);
+        void load(profile.theme);
         return;
     }
     if (!ctx || !wanted()) return;
     const now = ctx.currentTime + S.scheduleLead;
-    if (to === "about") {
-        // Reduced motion: the two themes cross-fade with the picture.
-        stopVoice("bed", now, S.score.reducedFade);
-        stopVoice("transition", now, S.score.reducedFade);
-        startTheme(now, S.score.reducedFade);
-    } else if (from === "about") {
-        // Back to Arrival: Arrival's theme returns at its own phase (it never restarts).
-        stopVoice("about", now, S.score.returnFade);
-        stopVoice("transition", now, S.score.returnFade);
-        bedPlan = null;
-        if (!voices.bed) startBed(now, S.score.returnFade);
-    }
+    const theme = sceneCue(to);
+    if (theme === sceneCue(from)) return;
+    // Reduced motion, or a change with no score of its own: the two themes cross-fade with the picture; each keeps its own phase.
+    const fade = profile ? S.score.reducedFade : S.score.returnFade;
+    if (theme === "bed") bedPlan = null;
+    stopThemes(theme, now, fade);
+    if (theme !== "bed") startTheme(theme, now, fade, !profile);
+    else if (!voices.bed) startBed(now, fade);
 }
 
 /** A chapter transition has settled. The score's resolving tail plays on; the chapter's own music is made sure of. */
-function chapterSettled(to: string) {
+function chapterSettled(to: ChapterId) {
     transition.follow = null;
     chapterScore = null;
     if (!ctx || !wanted() || opening().running) return;
     const now = ctx.currentTime + S.scheduleLead;
-    if (to === "about") {
-        // (Only if the score never played: otherwise Arrival's theme has gone already.)
-        if (voices.bed) stopVoice("bed", now, S.score.returnFade);
-        startTheme(now, S.score.themeFade);
-    }
-    else if (!voices.bed && !bedPlan && Number.isFinite(origin)) startBed(now, S.score.returnFade);
+    const theme = sceneCue(to);
+    if (theme !== "bed") {
+        // (Only if the score never played: otherwise the theme before it has gone already.)
+        for (const cue of ["bed", "about", "skills"] as const) if (cue !== theme && voices[cue]) stopVoice(cue, now, S.score.returnFade);
+        startTheme(theme, now, S.score.themeFade);
+    } else if (!voices.bed && !bedPlan && Number.isFinite(origin)) startBed(now, S.score.returnFade);
 }
 
 if (typeof window !== "undefined") {
@@ -890,11 +1009,13 @@ if (typeof window !== "undefined") {
             void load("transition");
             void load("about");
         }
+        preloadSkillsMusic(state.to);
     });
     useExperience.subscribe((state, previous) => {
         if (state.from === previous.from && state.to === previous.to) return;
         if (state.from !== state.to) chapterTransitionStarts(state.from, state.to, state.reducedMotion);
         else chapterSettled(state.to);
+        preloadSkillsMusic(state.to);
     });
 }
 
