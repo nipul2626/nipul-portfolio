@@ -4,12 +4,13 @@ import { useEffect, useMemo, useRef } from "react";
 import { useFrame, useLoader, useThree } from "@react-three/fiber";
 import * as THREE from "three";
 import { ABOUT_REVEAL, ENVIRONMENT, NEBULA_WAKE, PORTRAIT } from "@/config/about";
+import { ABOUT_TO_SKILLS, smoothPart } from "@/config/aboutToSkills";
 import { designToWorld, PXU } from "@/config/arrival";
 import { framing } from "@/three/scenes/arrival/interaction";
 import { viaAboutManager } from "../assets";
 import { aboutMotion } from "../clock";
 import { aboutCursor } from "../cursor";
-import { collapseUniforms, windowOf } from "../collapse/dissolve";
+import { collapseUniforms, drawnUniforms, windowOf } from "../collapse/dissolve";
 import { portraitState } from "../portrait/PortraitField";
 import { planetState } from "../env/AboutPlanet";
 import { NebulaRig } from "./nebulaRig";
@@ -142,6 +143,7 @@ export function Nebula() {
                     uLayerDepth: { value: isNear ? ENVIRONMENT.depth.nearNebula : ENVIRONMENT.depth.farNebula },
                     uWin: { value: windowOf(isNear ? "nearClouds" : "farClouds") },
                     ...collapseUniforms,
+                    ...drawnUniforms,
                     uExposure: { value: ENVIRONMENT.exposure },
                     uWake: { value: wake.live },
                     uWakeK: { value: new THREE.Vector4() },
@@ -230,7 +232,9 @@ export function Nebula() {
         (near.uniforms.uDisc.value as THREE.Vector3).set(planetState.x, planetState.y, disc);
         (far.uniforms.uDisc.value as THREE.Vector3).set(planetState.x, planetState.y, disc);
 
-        rig.render(gl, aboutMotion.t, aboutMotion.step, { forceClouds: aboutMotion.frozen, glow: 0.22 * portraitState.formed });
+        // S5: once the last clouds have come apart their light is not drawn again (their matter keeps the last picture it left from).
+        if (collapseUniforms.uCT.value > Math.max(ABOUT_TO_SKILLS.windows.nearClouds[1], ABOUT_TO_SKILLS.windows.farClouds[1]) + 0.1) return;
+        rig.render(gl, aboutMotion.t, aboutMotion.step, { forceClouds: aboutMotion.frozen, glow: 0.22 * portraitState.formed * (1 - smoothPart(collapseUniforms.uCT.value, [0.8, 3.2])) });
 
         // Place the two quads over the rectangle the passes covered, at their depths.
         const place = (mesh: THREE.Mesh | null, mat: THREE.ShaderMaterial, depth: number) => {
