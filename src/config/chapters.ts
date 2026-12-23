@@ -1,5 +1,6 @@
 import { aboutPreview, TRANSITION_SECONDS } from "./about";
 import { ARRIVAL_CAMERA } from "./arrival";
+import { skillsPreview } from "./skills";
 
 export type ChapterId = "arrival" | "about" | "skills" | "projects" | "contact";
 
@@ -9,7 +10,7 @@ export interface Chapter {
   /** Nav underline style, taken from each chapter's reference. */
   accent: "light" | "ember";
   background: string;
-  /** Arrival and About use the approved camera; the others stay provisional until each chapter is matched against its reference. */
+  /** Arrival, About and Skills use the approved camera; the others stay provisional until each chapter is matched against its reference. */
   camera: { position: [number, number, number]; target: [number, number, number]; fov: number };
 }
 
@@ -19,8 +20,9 @@ export const CHAPTERS: Chapter[] = [
   // Phase 4: About shares Arrival's camera, so the director never moves it between the two (the transition happens in the layers).
   { id: "about", label: "About", accent: "ember", background: "#050206",
     camera: ARRIVAL_CAMERA },
+  // Skills draws its world in the same design px, so it shares the camera too: the black hole can pass from About without a camera move.
   { id: "skills", label: "Skills", accent: "ember", background: "#040106",
-    camera: { position: [0, 5, 14], target: [0, 0, 0], fov: 40 } },
+    camera: ARRIVAL_CAMERA },
   { id: "projects", label: "Projects", accent: "ember", background: "#06020a",
     camera: { position: [0, 6, 18], target: [0, 0, 0], fov: 45 } },
   { id: "contact", label: "Contact", accent: "ember", background: "#020405",
@@ -37,7 +39,7 @@ export const isChapterId = (value: string): value is ChapterId => value in chapt
  */
 export const READY_CHAPTERS: readonly ChapterId[] = ["arrival", "about"];
 
-export const isChapterReady = (id: ChapterId) => READY_CHAPTERS.includes(id) || (id === "about" && aboutPreview());
+export const isChapterReady = (id: ChapterId) => READY_CHAPTERS.includes(id) || (id === "about" && aboutPreview()) || (id === "skills" && skillsPreview());
 
 /** Phase 4: how long the director's transition between two chapters lasts, in seconds. */
 export function transitionSeconds(from: ChapterId, to: ChapterId, reducedMotion: boolean): number {
