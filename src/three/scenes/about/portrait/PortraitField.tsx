@@ -4,6 +4,7 @@ import { useEffect, useMemo, useRef } from "react";
 import { useFrame, useLoader, useThree } from "@react-three/fiber";
 import * as THREE from "three";
 import { FORMATION, PORTRAIT, PORTRAIT_REPEL } from "@/config/about";
+import { ABOUT_TO_SKILLS } from "@/config/aboutToSkills";
 import { CENTRE, designToWorld, PXU } from "@/config/arrival";
 import { framing } from "@/three/scenes/arrival/interaction";
 import { reviewParams } from "@/three/scenes/arrival/review";
@@ -35,8 +36,6 @@ function reliefAt(px: Pixels, x: number, y: number) {
  * (reduced motion: the whole portrait fades instead) and `formed` (0..1, for the nebula's glow about the face).
  */
 export const portraitState = { formed: 1, formT: 99, fade: 1, points: 0, sparkle: 0, travellers: 0 };
-/** 4B-5: the portrait's base points for the collapse (survivor slots, and each point's rank and place for the live count). */
-export const portraitCollapse = { material: null as THREE.ShaderMaterial | null, geometry: null as THREE.BufferGeometry | null };
 
 /**
  * 4C perf: the portrait's material options (shaders and states; base and sparkle differ only in blending, so they share a program). Shared
@@ -127,7 +126,8 @@ export function PortraitField() {
                     ...uniforms,
                     ...particleUniforms,
                     uSparkle: { value: sparkle ? 1 : 0 },
-                    uSurv: { value: new THREE.Vector3() },
+                    uShare: { value: ABOUT_TO_SKILLS.orbit.share },
+                    uStory: { value: new THREE.Vector3() },
                     uRepelBase: { value: 0 },
                 },
             });
@@ -183,8 +183,6 @@ export function PortraitField() {
         portraitState.points = geometry.base.getAttribute("position").count;
         portraitState.sparkle = geometry.sparkle.getAttribute("position").count;
         portraitState.travellers = geometry.travellers;
-        portraitCollapse.material = materials.base;
-        portraitCollapse.geometry = geometry.base;
         materials.base.uniforms.uRepelBase.value = 0;
         materials.sparkle.uniforms.uRepelBase.value = geometry.base.getAttribute("position").count;
         // 4C perf: the points belong to the session cache (prepare/cache.ts), which frees them; not disposed here.
@@ -196,6 +194,8 @@ export function PortraitField() {
     const matterRef = useRef<THREE.Points>(null);
     useFrame((state, delta) => {
         uniforms.uTime.value = aboutMotion.t;
+        // S5: on phones the portrait's group has risen with the scroll; its matter still falls to the hole where the screen has it.
+        (materials.base.uniforms.uStory.value as THREE.Vector3).y = phoneStory.rise * PXU * PORTRAIT.depth;
         uniforms.uFormT.value = portraitState.formT;
         uniforms.uFormFade.value = portraitState.fade * phoneStory.dim;
         // The matter flies only while the portrait forms, from Arrival's copies when they exist (until 0.2 s after the last landing).
