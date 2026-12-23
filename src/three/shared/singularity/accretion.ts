@@ -123,6 +123,16 @@ vec4 sheet(vec3 p, float seed, float bandIn, float bandOut, float turns, float r
   return vec4(c, clamp(edge * (0.12 + dens * 0.75), 0.0, 0.92)) * reveal;
 }
 void over(inout vec4 acc, vec4 s) { acc += (1.0 - acc.a) * vec4(s.rgb, s.a); }
+// S5: the photon ring lights up as light goes round it: first single points, then a bright arc that runs on until it closes. 1 everywhere at 1.
+float ringLit(float an, float k) {
+  if (k >= 1.0) return 1.0;
+  float lap = fract((an + 2.5) * 0.15915494), front = k * 1.2;
+  float lit = smoothstep(lap, lap + 0.18, front);
+  float head = exp(-pow((front - 0.03 - lap) / 0.035, 2.0)) * smoothstep(0.0, 0.1, k) * (1.0 - k);
+  float cell = floor(lap * 96.0), at = fract(lap * 96.0) - 0.5;
+  float spark = step(0.80, fract(sin(cell * 12.9898) * 43758.5453)) * exp(-at * at * 14.0) * smoothstep(0.0, 0.12, k) * (0.6 + 0.4 * sin(uTau * 0.8 + cell));
+  return lit * (0.5 + 0.5 * k) + (head * 2.4 + spark * 0.8) * (1.0 - lit * k);
+}
 // The hole's own light at q (rs, rolled, y up): rgb, and a = how much of what is behind is hidden.
 vec4 singularityLight(vec2 q) {
   float b = length(q);
@@ -153,7 +163,7 @@ vec4 singularityLight(vec2 q) {
   float uneven = 0.45 + 0.9 * smoothstep(0.3, 0.75, wv.z) + 1.2 * wv2.y;
   float ring = exp(-d * d / (w * w)) * 2.6 + exp(-abs(d) / 0.085) * 0.55 * step(0.0, d) + exp(-max(d, 0.0) / 0.42) * 0.12 * step(0.0, d);
   vec3 ringC = mix(vec3(1.7, 0.72, 0.24), vec3(1.5, 0.30, 0.95), smoothstep(0.35, 0.7, wv2.z + 0.16 * sin(an * 2.0 + 0.6)));
-  acc.rgb += ringC * ring * uneven * uRingIn * (1.0 - acc.a * 0.97);
+  acc.rgb += ringC * ring * uneven * ringLit(an, uRingIn) * (1.0 - acc.a * 0.97);
   acc.a = max(acc.a, shadow);
   return acc;
 }
