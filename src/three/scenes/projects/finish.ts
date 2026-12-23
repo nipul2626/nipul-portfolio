@@ -7,7 +7,11 @@ export const LAY_MATERIAL: THREE.ShaderMaterialParameters = {
     fragmentShader: /* glsl */ `
 varying vec2 vUv;
 uniform sampler2D uSolids;
-void main() { gl_FragColor = texture2D(uSolids, vUv); }`,
+uniform vec3 uFloor;      // in a showcase: from where down the worlds sink into the dark (uv, y up: from, to), and how deep
+void main() {
+  gl_FragColor = texture2D(uSolids, vUv);
+  gl_FragColor.a = 1.0 - (1.0 - gl_FragColor.a) * (1.0 - uFloor.z * smoothstep(uFloor.x, uFloor.y, vUv.y));
+}`,
     transparent: true,
     premultipliedAlpha: true,
     depthTest: false,
@@ -45,9 +49,9 @@ void main() {
   float peak = max(c.r, max(c.g, c.b));
   float mapped = 1.0 - exp(-peak * 0.95);
   vec3 col = c * (mapped / max(peak, 1e-4));
-  col = mix(col, vec3(mapped), smoothstep(2.0, 9.0, peak) * 0.62);
+  col = mix(col, vec3(mapped), smoothstep(2.6, 10.0, peak) * 0.6);
   col = pow(max(col, 0.0), vec3(1.0 / 2.2));
-  col = mix(col, col * col * (3.0 - 2.0 * col), 0.42);
+  col = mix(col, col * col * (3.0 - 2.0 * col), 0.66);
   col += (h1(gl_FragCoord.xy) - 0.5) / 255.0;
   float open = 1.0;
   if (uMask.w >= 0.0) {
