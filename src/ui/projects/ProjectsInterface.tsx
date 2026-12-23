@@ -2,20 +2,24 @@
 
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type MouseEvent } from "react";
 import { PROJECTS_TEXT } from "@/config/projects";
-import { assignedWorlds } from "@/config/projectWorlds";
-import { projectById } from "@/config/projectsData";
 import { useExperience } from "@/state/experience";
-import { projectsDom, useProjects } from "@/state/projects";
+import { hurryVisit, leaveProject, projectsDom, useProjects, worldOf } from "@/state/projects";
 import { projectsLayout } from "@/three/scenes/projects/layout";
+import { spot } from "./quiet";
+import { Showcase } from "./Showcase";
+import { WorldTargets } from "./WorldTargets";
 
 /**
  * The Projects chapter's words, over the canvas: number, heading and subtitle, and the way on. Sizes follow --s, one design px of the
- * world's composition (three/scenes/projects/layout.ts). The worlds themselves carry no names on the page, as in the reference; the list
- * of projects is there for assistive technology.
+ * world's composition (three/scenes/projects/layout.ts). The worlds that carry a project are buttons (WorldTargets.tsx); choosing one takes
+ * the visitor there, and its showcase (Showcase.tsx) takes the place of these words until they come back.
  */
 export function ProjectsInterface({ leaving }: { leaving: boolean }) {
     const root = useRef<HTMLDivElement>(null);
     const entered = useProjects((s) => s.entered);
+    const phase = useProjects((s) => s.phase);
+    const project = useProjects((s) => s.project);
+    const home = useProjects((s) => s.words === "archive");
     const goTo = useExperience((s) => s.goTo);
     const [size, setSize] = useState(() => ({ w: window.innerWidth, h: window.innerHeight }));
     const layout = projectsLayout(size.w, size.h);
@@ -29,10 +33,8 @@ export function ProjectsInterface({ leaving }: { leaving: boolean }) {
     useLayoutEffect(() => {
         const el = root.current;
         if (!el) return;
-        const spot = (node: Element | null, k: number, grow = 0) => {
-            const r = node?.getBoundingClientRect();
-            return r ? [{ x: (r.left + r.right) / 2, y: (r.top + r.bottom) / 2, w: r.width / 2 + grow, h: r.height / 2 + grow, k }] : [];
-        };
+        // While a showcase has the page, it says where the words are.
+        if (!home) return;
         const run = () => {
             projectsDom.quiet = [...spot(el.querySelector(".projects-intro"), 0.72), ...spot(document.querySelector(".sound"), 0.6), ...spot(el.querySelector(".projects-next"), 0.35)];
         };
@@ -43,7 +45,37 @@ export function ProjectsInterface({ leaving }: { leaving: boolean }) {
             watch.disconnect();
             projectsDom.quiet = [];
         };
-    }, [layout.mode, size]);
+    }, [layout.mode, size, home]);
+
+    // Inside a project, Escape and the chapter's own link in the menu both lead back to the archive; on the way, Escape hurries.
+    useEffect(() => {
+        if (phase === "archive") return;
+        const back = () => (useProjects.getState().phase === "inside" ? leaveProject() : hurryVisit(1.8));
+        const onKey = (e: KeyboardEvent) => {
+            const { from, to } = useExperience.getState();
+            if (e.key === "Escape" && !e.defaultPrevented && from === to) back();
+        };
+        const onClick = (e: globalThis.MouseEvent) => {
+            if (e.target instanceof Element && e.target.closest('a[href="#projects"]')) back();
+        };
+        window.addEventListener("keydown", onKey);
+        document.addEventListener("click", onClick);
+        return () => {
+            window.removeEventListener("keydown", onKey);
+            document.removeEventListener("click", onClick);
+        };
+    }, [phase]);
+
+    // Back in the archive, the keyboard is where it left: on the world one came from.
+    const last = useRef(project);
+    useEffect(() => {
+        if (project) last.current = project;
+        else if (last.current) {
+            const world = worldOf(last.current);
+            last.current = null;
+            if (world && (document.activeElement === document.body || !document.activeElement)) projectsDom.targets.get(world)?.focus({ preventScroll: true });
+        }
+    }, [project]);
 
     const next = (event: MouseEvent) => {
         event.preventDefault();
@@ -59,10 +91,11 @@ export function ProjectsInterface({ leaving }: { leaving: boolean }) {
             style={{ "--s": `${layout.s}px` } as CSSProperties}
             data-mode={layout.mode}
             data-entered={entered ? "" : undefined}
+            data-away={home ? undefined : ""}
             inert={leaving}
             aria-hidden={leaving || undefined}
         >
-            <header className="projects-intro">
+            <header className="projects-intro" aria-hidden={!home || undefined}>
                 <p className="projects-index">
                     <span>{PROJECTS_TEXT.index}</span>
                     <i aria-hidden />
@@ -71,14 +104,9 @@ export function ProjectsInterface({ leaving }: { leaving: boolean }) {
                 <p className="projects-lede">{PROJECTS_TEXT.lede}</p>
                 <i className="projects-rule" aria-hidden />
             </header>
-            <ul className="sr-only">
-                {assignedWorlds().map(({ id, projectId }) => (
-                    <li key={id}>
-                        {projectById[projectId].name}: {projectById[projectId].about}
-                    </li>
-                ))}
-            </ul>
-            <a className="projects-next" href="#contact" onClick={next} aria-label="Scroll to contact: continue to the next chapter">
+            <WorldTargets active={entered && phase === "archive"} />
+            {project && <Showcase key={project} id={project} layout={layout} />}
+            <a className="projects-next" href="#contact" onClick={next} inert={!home} aria-label="Scroll to contact: continue to the next chapter">
                 <span>{PROJECTS_TEXT.next}</span>
                 <i aria-hidden />
             </a>
