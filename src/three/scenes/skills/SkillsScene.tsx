@@ -2,11 +2,12 @@
 
 import { useEffect, useMemo, useState } from "react";
 import { useFrame, useThree } from "@react-three/fiber";
+import { ABOUT_TO_SKILLS, smoothPart } from "@/config/aboutToSkills";
 import { SKILLS } from "@/config/skills";
 import { CATEGORIES } from "@/config/skillsData";
-import { useExperience } from "@/state/experience";
+import { transition, useExperience } from "@/state/experience";
 import { useSkills } from "@/state/skills";
-import { holdChapter, releaseChapter } from "@/three/chapterGroups";
+import { chapterGroups, holdChapter, releaseChapter } from "@/three/chapterGroups";
 import { reviewParams } from "@/three/scenes/arrival/review";
 import { claimSingularity, releaseSingularity, singularity } from "@/three/shared/singularity/singularity";
 import { skillsDom } from "@/ui/skills/dom";
@@ -27,9 +28,10 @@ const part = (t: number, [start, length]: readonly [number, number]) => smooth((
  * The Skills chapter's world. One component, because it is one physical system: the hole at its centre (the shared singularity, owned by
  * Skills while the chapter is up), the bodies in orbit, and one picture of them all (rig.ts), drawn offscreen and shown by a single mesh.
  *
- * Handing over from About (a later phase): the chapter claims the singularity on mount. If another chapter had offered it, its state is
- * taken over as it is and eases to Skills' own place, size and tilt during the entrance, so no frame goes without the hole. On its own
- * (the review preview) the hole starts from nothing and grows.
+ * S5, from About: About's matter falls together and becomes the hole. This scene mounts as that begins, draws the shared singularity from
+ * its first moment (while About still owns and grows it) under About's falling matter, and takes it over, as it stands, once About offers
+ * it. Its entrance then runs on the transition's clock (config/aboutToSkills.ts), so nothing here is replaced, moved or started again.
+ * From any other chapter, and in the review preview, the hole starts from nothing and grows while the picture cross-fades in.
  */
 export default function SkillsScene() {
     const gl = useThree((s) => s.gl);
@@ -41,12 +43,17 @@ export default function SkillsScene() {
         () => ({
             owned: false,
             from: { ...singularity.state, shadow: 0, ring: 0, disc: 0 },
-            handed: false,
             beam: { index: useSkills.getState().selected, k: 0 },
             hover: { index: -1, k: 0 },
             glow: new Float32Array(CATEGORY_COUNT),
             started: false,
             key: "",
+            /** S5: arriving out of About's fall; its clock (s of the transformation, running on after it), and whether the rig has drawn. */
+            falling: false,
+            fall: 0,
+            primed: false,
+            /** Opened with no chapter before it (the review preview). */
+            direct: false,
         }),
         [],
     );
@@ -54,11 +61,13 @@ export default function SkillsScene() {
     // The hole is Skills' from the first commit on.
     useEffect(() => {
         const H = SKILLS.hole;
-        run.handed = singularity.owner !== null && singularity.offered;
+        const { from, to } = useExperience.getState();
+        run.direct = from === to;
         run.owned = claimSingularity(OWNER);
-        run.from = run.handed
-            ? { ...singularity.state }
-            : { ...singularity.state, x: H.x, y: H.y, depth: H.depth, inc: H.inc - 0.3, roll: H.roll - 0.22, lens: H.lens, shadow: 0, ring: 0, disc: 0, tau: 0, intensity: 1 };
+        // About owns it: it is falling together right now, and the hole is still to come.
+        run.falling = !run.owned;
+        if (run.falling) return () => releaseSingularity(OWNER);
+        run.from = { ...singularity.state, x: H.x, y: H.y, depth: H.depth, inc: H.inc - 0.3, roll: H.roll - 0.22, lens: H.lens, shadow: 0, ring: 0, disc: 0, tau: 0, intensity: 1 };
         Object.assign(singularity.state, run.from);
         return () => releaseSingularity(OWNER);
     }, [run]);
@@ -128,10 +137,18 @@ export default function SkillsScene() {
         const { selected, hovered, group } = useSkills.getState();
         const M = skillsMotion;
         const E = SKILLS.entrance;
-        M.entrance = M.entrance < 0 ? 0 : M.entrance + dt;
+        if (run.falling) {
+            const { from, to } = useExperience.getState();
+            run.fall = from !== to ? Math.max(run.fall, transition.elapsed) : run.fall + dt;
+            M.entrance = run.fall - ABOUT_TO_SKILLS.entrance;
+            // After a skip the words come in promptly too (app/skills.css).
+            if (from !== to && transition.rush > 1) document.querySelector(".skills")?.setAttribute("data-hurry", "");
+            // The hole is stable: from here on it is Skills' own, at exactly the state it is in.
+            if (!run.owned && (singularity.offered || singularity.owner === null)) run.owned = claimSingularity(OWNER);
+        } else M.entrance = M.entrance < 0 ? 0 : M.entrance + dt;
         if (!reducedMotion) M.t += dt;
         const e = reducedMotion ? E.end : M.entrance;
-        if (!run.started && (reducedMotion || M.entrance >= E.interface)) {
+        if (!run.started && (reducedMotion || (run.falling ? run.fall >= ABOUT_TO_SKILLS.interface : M.entrance >= E.interface))) {
             run.started = true;
             useSkills.setState({ entered: true });
         }
@@ -141,7 +158,10 @@ export default function SkillsScene() {
         const s = singularity.state;
         const k = part(e, E.hole);
         const mix = (a: number, b: number) => a + (b - a) * k;
-        if (run.owned) {
+        if (run.owned && run.falling) {
+            Object.assign(s, H, { shadowFinal: H.shadow, disc: 1, ring: 1, intensity: 1 });
+            if (!reducedMotion) s.tau += dt * SKILLS.tauRate;
+        } else if (run.owned) {
             s.x = mix(run.from.x, H.x);
             s.y = mix(run.from.y, H.y);
             s.depth = mix(run.from.depth, H.depth);
@@ -182,7 +202,7 @@ export default function SkillsScene() {
 
     useFrame((state, delta) => {
         if (!rig) return;
-        const { reducedMotion } = useExperience.getState();
+        const { reducedMotion, from, to } = useExperience.getState();
         const { width, height } = state.size;
         const layout = skillsLayout(width, height);
         if (layout.mode !== orbits.mode) orbits.retrack(layout.mode);
@@ -191,25 +211,46 @@ export default function SkillsScene() {
         if (!M.frozen || M.entrance < 0) step(M.frozen ? 0 : Math.min(delta, SKILLS.maxStep));
         const e = reducedMotion ? E.end : M.entrance;
         const dpr = gl.getPixelRatio();
+        const F = ABOUT_TO_SKILLS;
+        const falling = run.falling && !reducedMotion && to === "skills";
+        // A cross-fade with the other chapter, over it; out of About's fall, under About's last matter.
+        const changing = from !== to;
+        if (!changing) {
+            // The change is over, but React takes the leaving chapter out only after this frame: it is not drawn again, on either side.
+            if (to !== "skills") {
+                rig.screen.visible = false;
+                return;
+            }
+            for (const [id, group] of Object.entries(chapterGroups)) if (id !== "skills" && group) group.visible = false;
+        }
+        const way = changing ? smooth(transition.elapsed / Math.max(1e-3, transition.duration)) : 1;
+        const alpha = changing && !falling ? (to === "skills" ? way : 1 - way) : run.direct && reducedMotion ? Math.min(1, M.entrance / SKILLS.entranceReduced) : 1;
+        rig.screen.renderOrder = changing && !falling ? 40 : 10;
+        rig.screen.visible = !falling || run.fall >= F.draw;
+        // Nothing of Skills is to be seen yet. (The very first frame is drawn all the same, unseen: its targets and textures are then in place.)
+        if (!rig.screen.visible && run.primed) return;
+        run.primed = true;
         // A frozen clock (review) draws again only when something changed.
         const { selected, hovered, group } = useSkills.getState();
-        const key = M.frozen ? [M.t, M.entrance, selected, hovered, group, width, height, dpr, skillsDom.quiet.length].join() : "";
+        const key = M.frozen ? [alpha, M.t, M.entrance, selected, hovered, group, width, height, dpr, skillsDom.quiet.length].join() : "";
         if (!M.frozen || key !== run.key) {
             run.key = key;
             const frame: FrameState = {
                 layout,
                 dpr,
                 time: reducedMotion ? 24 : M.t,
-                field: part(e, E.field),
+                field: falling ? smoothPart(run.fall, F.field) : part(e, E.field),
                 disc: singularity.state.disc,
                 ring: singularity.state.ring,
-                dust: part(e, E.dust),
+                dust: falling ? smoothPart(run.fall, F.dust) : part(e, E.dust),
                 lanes: part(e, E.lanes),
                 labels: part(e, E.labels),
                 beam: run.beam,
                 hover: run.hover,
                 glow: run.glow,
-                alpha: reducedMotion ? Math.min(1, M.entrance / SKILLS.entranceReduced) : 1,
+                alpha,
+                cover: falling ? smoothPart(run.fall, F.cover) : 1,
+                calm: falling ? smoothPart(run.fall, [F.interface, F.interface + 2.6]) : 1,
                 quiet: skillsDom.quiet,
             };
             rig.draw(gl, frame);
