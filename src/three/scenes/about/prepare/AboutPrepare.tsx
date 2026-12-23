@@ -1,15 +1,18 @@
 "use client";
 
-import { useEffect } from "react";
+import { useEffect, useMemo } from "react";
 import { useLoader, useThree } from "@react-three/fiber";
 import * as THREE from "three";
-import { PORTRAIT } from "@/config/about";
+import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
+import { ABOUT_ROCKS, PORTRAIT } from "@/config/about";
+import { ASSETS } from "@/config/arrival";
 import { releaseChapterStart, useExperience } from "@/state/experience";
 import { viaAboutManager } from "../assets";
 import { useAboutQuality } from "../quality";
 import { preparedPortrait } from "../portrait/portraitPoints";
 import { preparedRidges } from "../env/ridges";
 import { preparedNebulaMatter } from "../transition/NebulaMatter";
+import { preparedCloudMatter, preparedPieces, preparedPlanetMatter, preparedRidgeMatter, preparedRockMatter } from "../collapse/matter";
 import { releasePrepared } from "./cache";
 import { ABOUT_PROGRAMS } from "./programs";
 import { reviewParams } from "@/three/scenes/arrival/review";
@@ -140,7 +143,7 @@ async function warmGroup(gl: THREE.WebGLRenderer, scene: THREE.Scene, camera: TH
     }
 }
 
-async function prepare(gl: THREE.WebGLRenderer, scene: THREE.Scene, camera: THREE.Camera, quality: keyof typeof PORTRAIT.points, colour: THREE.Texture, data: THREE.Texture, alive: () => boolean) {
+async function prepare(gl: THREE.WebGLRenderer, scene: THREE.Scene, camera: THREE.Camera, quality: keyof typeof PORTRAIT.points, colour: THREE.Texture, data: THREE.Texture, rocks: THREE.BufferGeometry[], alive: () => boolean) {
     const R = aboutPrepareReport;
     R.state = "running";
     R.steps = [];
@@ -156,6 +159,18 @@ async function prepare(gl: THREE.WebGLRenderer, scene: THREE.Scene, camera: THRE
     await pause();
     if (!alive()) return;
     timed("portrait points", () => preparedPortrait(colour, data, PORTRAIT.points[quality], PORTRAIT.sparkle[quality]));
+    // S5: the matter About turns into on the way to Skills.
+    const falling: [string, () => unknown][] = [
+        ["falling ridges", () => preparedRidgeMatter(preparedRidges(quality), quality)],
+        ["falling rocks", () => preparedRockMatter(rocks)],
+        ["falling planet", () => (preparedPlanetMatter(quality), preparedPieces())],
+        ["falling clouds", () => preparedCloudMatter(quality)],
+    ];
+    for (const [name, make] of falling) {
+        await pause();
+        if (!alive()) return;
+        timed(name, make);
+    }
     // Programs, one group at a time.
     if (!session.warmed) {
         for (const group of ABOUT_PROGRAMS) {
@@ -182,6 +197,9 @@ export default function AboutPrepare() {
     const quality = useAboutQuality();
     // The same files, loaders and manager as About's portrait (the same cached textures).
     const [colour, data] = useLoader(THREE.TextureLoader, [PORTRAIT.colour, PORTRAIT.data], viaAboutManager);
+    // Arrival's rocks, the very file it loaded (About's own rocks are these meshes too).
+    const gltf = useLoader(GLTFLoader, ASSETS.floaters.glb);
+    const rocks = useMemo(() => ABOUT_ROCKS.map((r) => (gltf.scene.getObjectByName(r.mesh) as THREE.Mesh).geometry), [gltf]);
 
     useEffect(() => {
         session.mounted++;
@@ -195,7 +213,7 @@ export default function AboutPrepare() {
         void (async () => {
             if (first) await waitBeforeStart(START_AFTER, alive);
             if (!alive()) return;
-            await prepare(gl, scene, camera, quality, colour, data, alive);
+            await prepare(gl, scene, camera, quality, colour, data, rocks, alive);
         })()
             .catch((error) => {
                 aboutPrepareReport.state = "failed";
@@ -213,7 +231,7 @@ export default function AboutPrepare() {
         };
         const restored = () => {
             const again = ++session.run;
-            void prepare(gl, scene, camera, quality, colour, data, () => session.run === again).catch(() => undefined);
+            void prepare(gl, scene, camera, quality, colour, data, rocks, () => session.run === again).catch(() => undefined);
         };
         canvas.addEventListener("webglcontextlost", lost);
         canvas.addEventListener("webglcontextrestored", restored);
@@ -230,7 +248,7 @@ export default function AboutPrepare() {
                 session.gl = null;
             }, 0);
         };
-    }, [gl, scene, camera, quality, colour, data]);
+    }, [gl, scene, camera, quality, colour, data, rocks]);
 
     return null;
 }
