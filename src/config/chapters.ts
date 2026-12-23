@@ -1,6 +1,7 @@
 import { aboutPreview, TRANSITION_SECONDS } from "./about";
 import { ABOUT_TO_SKILLS } from "./aboutToSkills";
 import { ARRIVAL_CAMERA } from "./arrival";
+import { SKILLS_TO_PROJECTS } from "./skillsToProjects";
 
 export type ChapterId = "arrival" | "about" | "skills" | "projects" | "contact";
 
@@ -10,7 +11,7 @@ export interface Chapter {
   /** Nav underline style, taken from each chapter's reference. */
   accent: "light" | "ember";
   background: string;
-  /** Arrival, About and Skills use the approved camera; the others stay provisional until each chapter is matched against its reference. */
+  /** Arrival, About, Skills and Projects use the approved camera; Contact stays provisional until each chapter is matched against its reference. */
   camera: { position: [number, number, number]; target: [number, number, number]; fov: number };
 }
 
@@ -23,8 +24,9 @@ export const CHAPTERS: Chapter[] = [
   // Skills draws its world in the same design px, so it shares the camera too: the black hole can pass from About without a camera move.
   { id: "skills", label: "Skills", accent: "ember", background: "#040106",
     camera: ARRIVAL_CAMERA },
+  // Projects draws its world in design px as well: nothing about the shared camera changes on the way there.
   { id: "projects", label: "Projects", accent: "ember", background: "#06020a",
-    camera: { position: [0, 6, 18], target: [0, 0, 0], fov: 45 } },
+    camera: ARRIVAL_CAMERA },
   { id: "contact", label: "Contact", accent: "ember", background: "#020405",
     camera: { position: [0, 1, 10], target: [0, 1, 0], fov: 42 } },
 ];
@@ -37,7 +39,7 @@ export const isChapterId = (value: string): value is ChapterId => value in chapt
  * Chapters whose 3D world and interface are finished. Selecting any other chapter (nav, hash, buttons) keeps the visitor where they are
  * and shows a short notice instead of an empty scene. When a chapter is completed, add its id here (and register its scene in chapterScenes.ts).
  */
-export const READY_CHAPTERS: readonly ChapterId[] = ["arrival", "about", "skills"];
+export const READY_CHAPTERS: readonly ChapterId[] = ["arrival", "about", "skills", "projects"];
 
 export const isChapterReady = (id: ChapterId) => READY_CHAPTERS.includes(id) || (id === "about" && aboutPreview());
 
@@ -47,7 +49,9 @@ export function transitionSeconds(from: ChapterId, to: ChapterId, reducedMotion:
   if (from === "arrival" && to === "about") return TRANSITION_SECONDS.arrivalToAbout;
   if (from === "about" && to === "arrival") return TRANSITION_SECONDS.aboutToArrival;
   if (from === "about" && to === "skills") return ABOUT_TO_SKILLS.seconds;
+  if (from === "skills" && to === "projects") return SKILLS_TO_PROJECTS.seconds;
   if (from === "skills" || to === "skills") return ABOUT_TO_SKILLS.fade;
+  if (from === "projects" || to === "projects") return SKILLS_TO_PROJECTS.fade;
   return TRANSITION_SECONDS.fallback;
 }
 
