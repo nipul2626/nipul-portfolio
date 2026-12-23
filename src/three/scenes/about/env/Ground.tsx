@@ -15,9 +15,8 @@ const TAU = Math.PI * 2;
 
 /** Shared state the transition (4B-4) writes: the ridges' rise and opacity. */
 export const groundState = { rise: 0, opacity: 1 };
-/** 4B-5: the ground's surfaces for the collapse's emitters (geometry, depth, window; the rocks' meshes, which move). */
+/** 4B-5: the ground's surfaces for the matter they turn into (the rocks' meshes, which move; the shared surface uniforms). */
 export const groundCollapse = {
-    ridges: [] as { geometry: THREE.BufferGeometry; name: "distant" | "mid" | "near"; haze: number }[],
     rocks: [] as { mesh: THREE.Mesh; hero: boolean }[],
     uniforms: null as Record<string, THREE.IUniform> | null,
 };
@@ -111,11 +110,9 @@ export function Ground() {
         [ridges],
     );
     useEffect(() => {
-        groundCollapse.ridges = RIDGES.strips.map((st, i) => ({ geometry: ridges[i].geometry, name: st.name as "distant" | "mid" | "near", haze: st.haze }));
         groundCollapse.rocks = rocks.map((r) => ({ mesh: r.mesh, hero: r.spec.hero }));
         groundCollapse.uniforms = ridges[0].material.uniforms;
         return () => {
-            groundCollapse.ridges = [];
             groundCollapse.rocks = [];
             groundCollapse.uniforms = null;
         };
