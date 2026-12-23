@@ -480,7 +480,7 @@ void main(){
     float gy=terrainLum(d-vec2(0.,1.))-terrainLum(d+vec2(0.,1.));
     col=ridgeShadeB(P, normalize(vN), vCrest, vV, vShade, clamp(vec2(gx,gy)*4.*RIDGE_BUMP, -1.5, 1.5));
   }
-  col+=EMBER*ds.y*1.2;
+  col+=EMBER*ds.y*0.4;
   gl_FragColor=vec4(col*uOpacity, uOpacity);
 }
 `;
