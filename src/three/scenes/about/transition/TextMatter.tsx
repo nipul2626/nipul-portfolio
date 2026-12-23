@@ -233,9 +233,9 @@ export function TextMatter() {
 
     useFrame((state) => {
         const p = points.current;
-        const { direction, elapsed, duration, reduced } = aboutTransition();
+        const { direction, other, elapsed, duration, reduced } = aboutTransition();
         const R = run.current;
-        const key = direction === "in" && !reduced ? `in:${duration}` : "";
+        const key = direction === "in" && other === "arrival" && !reduced ? `in:${duration}` : "";
         if (key !== R.key) {
             R.key = key;
             R.built?.geometry.dispose();
