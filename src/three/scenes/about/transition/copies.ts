@@ -247,8 +247,12 @@ export interface ArrivalCopies {
     arm: () => void;
     /** The texture of a copy (for the overlay and the veil). */
     texture: (kind: "full" | "about") => THREE.Texture;
-    /** Sizes the copies to the drawing buffer and records the visible window; true if they were remade (so must be taken again). */
-    resize: (gl: THREE.WebGLRenderer, frame: THREE.Vector4) => boolean;
+    /**
+     * Sizes the copies to the drawing buffer and records the visible window; true if they were remade (so must be taken again). With
+     * `keep` (they are on screen) a changed buffer only stretches them: they are pictures of the screen, and remaking them would cut
+     * Arrival out of the frame. They are remade at the next call without it.
+     */
+    resize: (gl: THREE.WebGLRenderer, frame: THREE.Vector4, keep?: boolean) => boolean;
     dispose: () => void;
 }
 
@@ -392,11 +396,11 @@ export function createArrivalCopies(): ArrivalCopies {
         recordView(now) {
             view.copy(now);
         },
-        resize(gl, now) {
+        resize(gl, now, keep = false) {
             frame.copy(now);
             const s = gl.getDrawingBufferSize(new THREE.Vector2());
             res.copy(s);
-            if (s.equals(size)) return false;
+            if (keep || s.equals(size)) return false;
             size.copy(s);
             for (const k of Object.keys(tex) as (keyof typeof tex)[]) {
                 tex[k].dispose();
