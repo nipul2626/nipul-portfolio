@@ -2,6 +2,7 @@
 
 import { useEffect } from "react";
 import { isChapterId, isChapterReady } from "@/config/chapters";
+import { openContactPreview } from "./contactPreview";
 import { pointer, useExperience, type Quality } from "./experience";
 import { openProjectsPreview } from "./projectsPreview";
 import { openSkillsPreview } from "./skillsPreview";
@@ -62,7 +63,7 @@ export function useEnvironment() {
     useExperience.setState({ quality: detectQuality() });
     onMotion();
     // The review previews open on their own chapter; otherwise the address decides, as always.
-    if (!openSkillsPreview() && !openProjectsPreview()) onHash(true);
+    if (!openSkillsPreview() && !openProjectsPreview() && !openContactPreview()) onHash(true);
     const unsubscribe = useExperience.subscribe((s, prev) => {
       if (pending && s.intro === "done" && prev.intro !== "done") onHash(false);
     });
