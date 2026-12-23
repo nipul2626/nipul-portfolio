@@ -334,6 +334,13 @@ export const STORY = {
     /** Arrival freshly mounted (About to Arrival) is copied once its effects are on and it has drawn this many frames, or after `wait`. */
     arrivalFrames: 3,
     arrivalWait: 0.6,
+    /**
+     * Final milestone, the forward hand-over (seconds). Arrival's own frame stays on screen while its copy comes over it (`still`: its
+     * movement comes to rest instead of stopping dead). About's world is then drawn for the first time under that copy, which hides both
+     * the first draw and the difference between Arrival's composite and its parts, and gives way to the parts over `veil` s. The zoom
+     * eases in over `zoomIn` s. All of it is over before the first letter breaks (TEXT_MATTER.breakAt - breakJitter = 1.6).
+     */
+    handOver: { still: 0.55, veil: 0.9, zoomIn: 2.4 },
 } as const;
 
 export const ABOUT_FRAMING = { focusX: 387, focusY: 452 } as const;
