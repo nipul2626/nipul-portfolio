@@ -3,6 +3,7 @@
 import { useEffect } from "react";
 import { isChapterId, isChapterReady } from "@/config/chapters";
 import { pointer, useExperience, type Quality } from "./experience";
+import { openSkillsPreview } from "./skillsPreview";
 
 function detectQuality(): Quality {
   const memory = (navigator as Navigator & { deviceMemory?: number }).deviceMemory ?? 8;
@@ -59,7 +60,8 @@ export function useEnvironment() {
 
     useExperience.setState({ quality: detectQuality() });
     onMotion();
-    onHash(true);
+    // The Skills review preview opens on Skills itself; otherwise the address decides, as always.
+    if (!openSkillsPreview()) onHash(true);
     const unsubscribe = useExperience.subscribe((s, prev) => {
       if (pending && s.intro === "done" && prev.intro !== "done") onHash(false);
     });
