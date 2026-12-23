@@ -18,14 +18,15 @@ import { SPACE_GLSL, TOUCH_GLSL } from "./space";
 export const PATHS = 9;
 
 export const PATHS_GLSL = /* glsl */ `
-uniform vec4 uPath[${PATHS}];   // the paths round the star: half width, half height, lean, light
+uniform vec4 uPath[${PATHS}];   // the paths round the star: half width, half height, lean, how near they come
+uniform float uPathLight[${PATHS}];
 vec2 onPath(vec4 P, float a) {
   float c = cos(P.z), s = sin(P.z);
-  vec2 e = vec2(P.x * cos(a), P.y * sin(a));
+  vec2 e = vec2(P.x * cos(a), P.y * sin(a)) / (1.0 - P.w * sin(a));
   return STAR + vec2(c * e.x - s * e.y, s * e.x + c * e.y);
 }
 // Nearer to the eye below the star, farther above it.
-float pathDepth(float a) { return 1.0 - 0.30 * sin(a); }
+float pathDepth(vec4 P, float a) { return 1.0 - P.w * sin(a); }
 `;
 
 export const MOTES_MATERIAL: THREE.ShaderMaterialParameters = {
@@ -92,10 +93,10 @@ void main() {
   } else {
     int i = int(aA.x + 0.5);
     float a = aA.y + uTime * 0.006 * (1.0 + 0.3 * aB.z);
-    vec3 v = seenAt(onPath(uPath[i], a) + vec2(aA.z, aA.w), pathDepth(a));
+    vec3 v = seenAt(onPath(uPath[i], a) + vec2(aA.z, aA.w), pathDepth(uPath[i], a));
     p = v.xy; k = v.z;
     float near = 0.5 + 0.5 * sin(a);
-    light *= (0.25 + near) * uPath[i].w * uIn.w * (0.6 + 0.4 * sin(uTime * (0.3 + aB.z) + aB.w * 6.28));
+    light *= (0.25 + near) * uPathLight[i] * uIn.w * (0.6 + 0.4 * sin(uTime * (0.3 + aB.z) + aB.w * 6.28));
     col = fire(0.55 + 0.4 * aB.w);
   }
   p += touched(p, yield_);
@@ -169,11 +170,11 @@ void main() {
   int i = int(position.z + 0.5);
   float a = position.x * 6.28318531;
   vec4 P = uPath[i];
-  vec3 v = seenAt(onPath(P, a), pathDepth(a)), w = seenAt(onPath(P, a + 0.004), pathDepth(a + 0.004));
+  vec3 v = seenAt(onPath(P, a), pathDepth(P, a)), w = seenAt(onPath(P, a + 0.004), pathDepth(P, a + 0.004));
   vec2 t = normalize(w.xy - v.xy + 1e-5);
   vWide = 7.0 / uPx + 2.0;
-  vAt = vec2(a, position.y * vWide); vId = position.z; vLight = P.w;
-  gl_Position = P.w > 0.0 ? toClip(v.xy + vec2(-t.y, t.x) * position.y * vWide) : vec4(2.0, 2.0, 2.0, 1.0);
+  vAt = vec2(a, position.y * vWide); vId = position.z; vLight = uPathLight[i];
+  gl_Position = vLight > 0.0 ? toClip(v.xy + vec2(-t.y, t.x) * position.y * vWide) : vec4(2.0, 2.0, 2.0, 1.0);
 }`,
     fragmentShader: /* glsl */ `
 precision highp float;
