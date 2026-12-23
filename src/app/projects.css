@@ -1,0 +1,73 @@
+/*
+ * Projects: the chapter's words. Sizes are in --s, one design px (1376 x 768) in the current composition, set by
+ * ui/projects/ProjectsInterface.tsx. The compositions (data-mode) are wide and tall (three/scenes/projects/layout.ts).
+ * The interface stays hidden until the world lets it in (data-entered), then each part arrives in its own time.
+ */
+.hud-layer > .projects { position: fixed; inset: 0; pointer-events: none; }
+.projects {
+  --ember: #ff8a2a;
+  --ink: #f7f3ee;
+  --ox: calc(50vw - 688 * var(--s));
+  --oy: calc(50svh - 384 * var(--s));
+}
+.projects p, .projects h1 { margin: 0; padding: 0; }
+
+@keyframes projects-rise { from { opacity: 0; transform: translateY(calc(12 * var(--s))); } }
+@keyframes projects-fade { from { opacity: 0; } }
+@keyframes projects-draw { from { transform: scaleX(0); } }
+@keyframes projects-open { from { opacity: 0; letter-spacing: 0.46em; } }
+.projects:not([data-entered]) :is(.projects-intro, .projects-next) { visibility: hidden; }
+.projects[data-entered] .projects-index { animation: projects-fade 1.3s ease-out both; }
+.projects[data-entered] .projects-index i { animation: projects-draw 1.7s 0.15s cubic-bezier(0.2, 0.7, 0.2, 1) both; transform-origin: left; }
+.projects[data-entered] h1 { animation: projects-rise 1.5s 0.2s cubic-bezier(0.2, 0.7, 0.2, 1) both; }
+.projects[data-entered] .projects-lede { animation: projects-open 1.8s 0.55s cubic-bezier(0.2, 0.7, 0.2, 1) both; }
+.projects[data-entered] .projects-rule { animation: projects-draw 1.4s 1s cubic-bezier(0.2, 0.7, 0.2, 1) both; transform-origin: left; }
+.projects[data-entered] .projects-next { animation: projects-fade 1.8s 2.4s ease-out both; }
+
+/* Leaving for another chapter: the words go first, the picture follows (ProjectsScene.tsx). */
+.intro-root[data-leaving="projects"] .projects { opacity: 0; transition: opacity 0.6s ease-in; }
+
+/* ---------- 04 / PROJECTS ---------- */
+.projects-intro { position: absolute; left: calc(var(--ox) + 60 * var(--s)); top: calc(var(--oy) + 133 * var(--s)); }
+.projects-index {
+  display: flex; align-items: center; gap: calc(13 * var(--s));
+  font-weight: 600; font-size: max(14px, calc(24 * var(--s))); line-height: calc(20 * var(--s)); letter-spacing: 0.05em; color: var(--ember);
+}
+.projects-index i { flex: none; width: calc(118 * var(--s)); height: 1px; background: linear-gradient(90deg, rgb(255 255 255 / 0.62), rgb(255 255 255 / 0)); }
+.projects-intro h1 {
+  margin: calc(12 * var(--s)) 0 0 calc(-2 * var(--s));
+  font-weight: 700; text-transform: uppercase; white-space: nowrap;
+  font-size: calc(59 * var(--s)); line-height: calc(58 * var(--s)); letter-spacing: 0.012em; color: #fff;
+  text-shadow: 0 0 calc(24 * var(--s)) rgb(6 1 10 / 0.7);
+}
+.projects-lede {
+  margin: calc(11 * var(--s)) 0 0 calc(1 * var(--s)) !important; white-space: nowrap;
+  font-weight: 500; font-size: max(10.5px, calc(13.2 * var(--s))); line-height: calc(16 * var(--s)); letter-spacing: 0.272em; text-transform: uppercase; color: var(--ink);
+  text-shadow: 0 0 10px rgb(6 1 10 / 0.9);
+}
+.projects-rule {
+  display: block; margin-top: calc(14 * var(--s)); width: calc(39 * var(--s)); height: 2px; border-radius: 1px;
+  background: linear-gradient(90deg, rgb(255 138 42 / 0.35), #ffd9a8 48%, rgb(255 138 42 / 0.35)); box-shadow: 0 0 10px rgb(255 122 30 / 0.9), 0 0 3px rgb(255 170 90 / 0.8);
+}
+
+/* ---------- Scroll to contact ---------- */
+.projects-next {
+  position: absolute; left: 50vw; top: calc(var(--oy) + 718 * var(--s)); transform: translateX(-50%);
+  display: grid; justify-items: center; gap: calc(6 * var(--s)); min-width: 160px; pointer-events: auto;
+}
+.projects-next span { font-weight: 500; font-size: max(8.5px, calc(9.4 * var(--s))); line-height: 1.4; letter-spacing: 0.24em; text-transform: uppercase; color: rgb(247 243 238 / 0.8); text-shadow: 0 0 8px rgb(6 1 10); transition: color 0.4s; }
+.projects-next i { width: 1px; height: calc(24 * var(--s)); background: linear-gradient(rgb(255 200 140), rgb(255 138 42 / 0.25)); transform-origin: top; animation: scroll-line 3.4s ease-in-out infinite; }
+.projects-next:hover span { color: rgb(255 214 160); }
+
+/* ---------- Tall: portrait screens ---------- */
+.projects[data-mode="tall"] { --t: clamp(1px, calc(100vw / 390), 1.5px); }
+.projects[data-mode="tall"] .projects-intro { --s: var(--t); left: max(20px, 5vw); top: 76px; }
+.projects[data-mode="tall"] .projects-index { font-size: calc(17 * var(--s)); }
+.projects[data-mode="tall"] .projects-index i { width: calc(76 * var(--s)); }
+.projects[data-mode="tall"] h1 { margin-top: calc(4 * var(--s)); font-size: calc(44 * var(--s)); line-height: calc(46 * var(--s)); }
+.projects[data-mode="tall"] .projects-lede { margin-top: calc(5 * var(--s)) !important; font-size: calc(11 * var(--s)); }
+.projects[data-mode="tall"] .projects-rule { margin-top: calc(10 * var(--s)); }
+.projects[data-mode="tall"] .projects-next { display: none; }
+@media (max-height: 460px) { .projects-next { display: none; } }
+
+/* Reduced motion (globals.css already stops every animation and transition): everything is simply there. */
