@@ -2,6 +2,7 @@
 
 import { useEffect, useState, type MouseEvent } from "react";
 import { CHAPTERS, RESUME_PATH, isChapterReady, type ChapterId } from "@/config/chapters";
+import { useContact } from "@/state/contact";
 import { useExperience } from "@/state/experience";
 
 export const RESUME_MISSING = "The resume file has not been added to the site yet.";
@@ -31,7 +32,9 @@ function ResumeLink({ available }: { available: boolean }) {
 }
 
 export function TopNav({ hasResume }: { hasResume: boolean }) {
-  const active = useExperience((s) => s.to);
+  // On the way from Projects to Contact the menu fades out as Projects' and comes back as Contact's.
+  const arrived = useContact((s) => s.entered);
+  const active = useExperience((s) => (s.from === "projects" && s.to === "contact" && !arrived ? s.from : s.to));
   const goTo = useExperience((s) => s.goTo);
   const [open, setOpen] = useState(false);
 
