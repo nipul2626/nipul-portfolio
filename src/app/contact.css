@@ -1,0 +1,159 @@
+/*
+ * Contact: the chapter's words. Sizes are in --s, one design px (1376 x 768) in the current composition, set by
+ * ui/contact/ContactInterface.tsx. The compositions (data-mode) are Projects' wide and tall (three/scenes/projects/layout.ts).
+ * The interface stays hidden until the world lets it in (data-entered), then each part arrives in its own time.
+ */
+.hud-layer > .contact { position: fixed; inset: 0; pointer-events: none; }
+.contact {
+  --ember: #ff8a2a;
+  --ink: #f7f3ee;
+  --ox: calc(50vw - 688 * var(--s));
+  --oy: calc(50svh - 384 * var(--s));
+}
+.contact :is(p, h1, h2, ul) { margin: 0; padding: 0; }
+.contact ul { list-style: none; }
+
+@keyframes contact-rise { from { opacity: 0; transform: translateY(calc(12 * var(--s))); } }
+@keyframes contact-fade { from { opacity: 0; } }
+@keyframes contact-draw { from { transform: scaleX(0); } }
+.contact:not([data-entered]) > * { visibility: hidden; }
+.contact[data-entered] .contact-index { animation: contact-fade 1.2s ease-out both; }
+.contact[data-entered] .contact-index i { animation: contact-draw 1.6s 0.15s cubic-bezier(0.2, 0.7, 0.2, 1) both; transform-origin: left; }
+.contact[data-entered] h1 > span { animation: contact-rise 1.3s cubic-bezier(0.2, 0.7, 0.2, 1) both; }
+.contact[data-entered] h1 > span:nth-child(1) { animation-delay: 0.15s; }
+.contact[data-entered] h1 > span:nth-child(2) { animation-delay: 0.3s; }
+.contact[data-entered] h1 > span:nth-child(3) { animation-delay: 0.45s; }
+.contact[data-entered] h1 > span:nth-child(4) { animation-delay: 0.6s; }
+.contact[data-entered] .contact-lede { animation: contact-rise 1.3s 0.85s cubic-bezier(0.2, 0.7, 0.2, 1) both; }
+.contact[data-entered] h2 { animation: contact-fade 1.2s 1.05s ease-out both; }
+.contact[data-entered] h2 i { animation: contact-draw 1.4s 1.2s cubic-bezier(0.2, 0.7, 0.2, 1) both; transform-origin: left; }
+.contact[data-entered] li { animation: contact-rise 1.1s cubic-bezier(0.2, 0.7, 0.2, 1) both; }
+.contact[data-entered] li:nth-child(1) { animation-delay: 1.2s; }
+.contact[data-entered] li:nth-child(2) { animation-delay: 1.36s; }
+.contact[data-entered] li:nth-child(3) { animation-delay: 1.52s; }
+.contact[data-entered] .contact-foot { animation: contact-fade 1.6s 1.9s ease-out both; }
+
+/* Leaving for another chapter: the words go first, the picture follows (ContactScene.tsx). */
+.intro-root[data-leaving="contact"] .contact { opacity: 0; transition: opacity 0.6s ease-in; }
+
+/* The journey from Projects has the screen to itself: the menu goes with Projects' words and comes back with Contact's. */
+.nav { transition: opacity 0.9s ease-out, visibility 0s; }
+.intro-root[data-leaving="projects"][data-chapter="contact"][data-journey] .nav { opacity: 0; visibility: hidden; transition: opacity 0.7s ease-in, visibility 0s 0.7s; }
+
+/* ---------- 05 / CONTACT ---------- */
+.contact-intro { position: absolute; left: calc(var(--ox) + 86 * var(--s)); top: calc(var(--oy) + 104 * var(--s)); }
+.contact-index {
+  display: flex; align-items: center; gap: calc(12 * var(--s)); white-space: nowrap;
+  font-weight: 600; font-size: max(11px, calc(17.5 * var(--s))); line-height: calc(22 * var(--s)); letter-spacing: 0.075em; text-transform: uppercase; color: var(--ink);
+}
+.contact-index > span:first-child { color: var(--ember); }
+.contact-index b { font-weight: 500; }
+.contact-index i { flex: none; width: calc(246 * var(--s)); margin-left: calc(3 * var(--s)); height: 1px; background: linear-gradient(90deg, rgb(255 255 255 / 0.75), rgb(255 255 255 / 0)); }
+.contact h1 {
+  margin: calc(16 * var(--s)) 0 0 calc(-1 * var(--s));
+  font-weight: 800; text-transform: uppercase; white-space: nowrap;
+  font-size: calc(43.5 * var(--s)); line-height: calc(43 * var(--s)); letter-spacing: 0.004em; color: #fff;
+  text-shadow: 0 0 calc(22 * var(--s)) rgb(2 4 5 / 0.8);
+}
+.contact h1 > span { display: block; width: max-content; }
+.contact h1 > .contact-last { color: transparent; background: linear-gradient(180deg, #ffd9a0 8%, #ff9d3c 48%, #ff6f12 92%); -webkit-background-clip: text; background-clip: text; text-shadow: none; filter: drop-shadow(0 0 calc(12 * var(--s)) rgb(255 120 30 / 0.28)); }
+.contact-lede {
+  width: calc(440 * var(--s)); margin-top: calc(7 * var(--s)) !important;
+  font-weight: 500; font-size: max(12px, calc(17.2 * var(--s))); line-height: calc(25 * var(--s)); letter-spacing: 0.03em; color: rgb(247 243 238 / 0.94);
+  text-shadow: 0 0 calc(10 * var(--s)) rgb(2 4 5 / 0.95);
+}
+
+/* ---------- Transmission channels ---------- */
+.contact-channels { position: absolute; left: calc(var(--ox) + 90 * var(--s)); top: calc(var(--oy) + 389 * var(--s)); width: calc(452 * var(--s)); }
+.contact h2 {
+  display: flex; align-items: center; height: calc(32 * var(--s)); white-space: nowrap;
+  font-weight: 600; font-size: max(10.5px, calc(16.4 * var(--s))); letter-spacing: 0.085em; text-transform: uppercase; color: var(--ink);
+}
+.contact h2 svg { flex: none; width: calc(28 * var(--s)); height: calc(28 * var(--s)); margin: 0 calc(10 * var(--s)) 0 calc(-3 * var(--s)); color: var(--ember); filter: drop-shadow(0 0 calc(5 * var(--s)) rgb(255 120 30 / 0.55)); }
+.contact h2 i { flex: 1; height: 1.5px; margin-left: calc(15 * var(--s)); background: linear-gradient(90deg, rgb(255 138 42 / 0.55), #ffd7a2 34%, rgb(255 122 30 / 0.7) 58%, rgb(255 122 30 / 0)); box-shadow: 0 0 8px rgb(255 122 30 / 0.55); }
+.contact ul { display: grid; gap: calc(12 * var(--s)); margin-top: calc(10 * var(--s)); }
+.contact li { min-width: 0; }
+.contact li a {
+  position: relative; display: flex; align-items: center; height: calc(55 * var(--s)); pointer-events: auto; border-radius: var(--radius-ui);
+  background: linear-gradient(100deg, rgb(38 16 4 / 0.5), rgb(6 9 10 / 0.6) 32%, rgb(4 16 12 / 0.55));
+  box-shadow: 0 0 calc(16 * var(--s)) rgb(255 110 30 / 0.07), 0 0 calc(18 * var(--s)) rgb(40 210 130 / 0.07);
+  transition: background-color 0.35s, box-shadow 0.35s, transform 0.35s cubic-bezier(0.2, 0.7, 0.2, 1);
+}
+/* The lit edge: ember at the icon, green at the far end. */
+.contact li a::before, .contact-tile::before {
+  content: ""; position: absolute; inset: 0; border-radius: inherit; padding: 1px; pointer-events: none;
+  background: linear-gradient(100deg, rgb(255 138 42 / 0.85), rgb(255 190 130 / 0.32) 26%, rgb(130 220 170 / 0.34) 62%, rgb(74 222 150 / 0.95));
+  -webkit-mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0); mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0);
+  transition: opacity 0.35s; opacity: 0.82;
+}
+.contact-tile { position: relative; flex: none; display: grid; place-items: center; width: calc(65 * var(--s)); height: 100%; border-radius: var(--radius-ui); color: var(--ember); background: radial-gradient(circle at 50% 110%, rgb(255 120 30 / 0.24), rgb(255 120 30 / 0.05) 70%); }
+.contact-tile::before { background: linear-gradient(160deg, rgb(255 160 80 / 0.6), rgb(255 138 42 / 0.95)); opacity: 0.8; }
+.contact-tile svg { width: calc(33 * var(--s)); height: calc(33 * var(--s)); }
+.contact li a > i { flex: none; width: 1px; height: calc(24 * var(--s)); margin: 0 calc(21 * var(--s)) 0 calc(15 * var(--s)); background: linear-gradient(rgb(247 243 238 / 0), rgb(247 243 238 / 0.42) 40%, rgb(247 243 238 / 0.42) 60%, rgb(247 243 238 / 0)); }
+.contact-who { flex: 1; min-width: 0; display: grid; gap: calc(2 * var(--s)); }
+.contact-who b { font-weight: 600; font-size: max(12.5px, calc(16.6 * var(--s))); line-height: 1.15; color: #fff; }
+.contact-who span { font-weight: 500; font-size: max(9.4px, calc(13.6 * var(--s))); line-height: 1.2; color: rgb(247 243 238 / 0.86); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.contact-out { flex: none; width: max(14px, calc(18 * var(--s))); height: max(14px, calc(18 * var(--s))); margin: 0 calc(15 * var(--s)) 0 calc(10 * var(--s)); color: rgb(247 243 238 / 0.9); transition: transform 0.35s cubic-bezier(0.2, 0.7, 0.2, 1), color 0.35s; }
+.contact-out svg { display: block; width: 100%; height: 100%; }
+.contact li a:is(:hover, :focus-visible) { transform: translateX(calc(4 * var(--s))); box-shadow: 0 0 calc(20 * var(--s)) rgb(255 110 30 / 0.16), 0 0 calc(24 * var(--s)) rgb(40 210 130 / 0.16); }
+.contact li a:is(:hover, :focus-visible)::before { opacity: 1; }
+.contact li a:is(:hover, :focus-visible) .contact-out { transform: translate(2px, -2px); color: #8ff0bf; }
+
+/* ---------- The foot of the page ---------- */
+.contact-foot { position: absolute; left: calc(var(--ox) + 69 * var(--s)); top: calc(var(--oy) + 714 * var(--s)); display: flex; align-items: center; height: calc(29 * var(--s)); }
+.contact-foot > i { width: 1px; height: calc(25 * var(--s)); margin: 0 calc(23 * var(--s)); background: rgb(247 243 238 / 0.5); }
+.contact-foot small { font-weight: 500; font-size: max(9.5px, calc(11.8 * var(--s))); letter-spacing: 0.02em; color: rgb(247 243 238 / 0.9); white-space: nowrap; }
+.contact-mark { position: relative; display: grid; place-items: center; width: calc(43 * var(--s)); height: 100%; font-weight: 700; font-size: calc(19.5 * var(--s)); line-height: 1; }
+.contact-mark i { position: absolute; width: calc(8 * var(--s)); height: calc(8 * var(--s)); border: 0 solid currentColor; }
+.contact-mark i:nth-of-type(1) { left: 0; top: 0; border-left-width: 1px; border-top-width: 1px; }
+.contact-mark i:nth-of-type(2) { right: 0; top: 0; border-right-width: 1px; border-top-width: 1px; }
+.contact-mark i:nth-of-type(3) { left: 0; bottom: 0; border-left-width: 1px; border-bottom-width: 1px; }
+/* The sound control makes room for it (it stands behind the last word, whatever the window's shape), and goes back when the visitor leaves. */
+.sound { transition: color 0.3s, translate 0.8s cubic-bezier(0.4, 0, 0.2, 1); }
+.intro-root[data-chapter="contact"]:has(.contact[data-entered]) .sound { --cs: min(100vw / 1376, 100svh / 768); translate: calc(50vw - 352 * var(--cs) - 87 * var(--u)) 0; }
+
+/* ---------- Tall: portrait screens ---------- */
+.contact[data-mode="tall"] { --t: clamp(0.82px, min(calc(100vw / 390), calc(100svh / 800)), 1.6px); overflow: hidden auto; scrollbar-width: none; padding: 78px max(20px, 5vw) 66px; display: flex; flex-direction: column; justify-content: space-between; }
+.contact[data-mode="tall"] > * { --s: var(--t); position: static; }
+.contact[data-mode="tall"] .contact-index { font-size: calc(13.5 * var(--s)); }
+.contact[data-mode="tall"] .contact-index i { flex: 1; width: auto; }
+.contact[data-mode="tall"] h1 { margin-top: calc(8 * var(--s)); font-size: calc(33 * var(--s)); line-height: calc(34 * var(--s)); }
+.contact[data-mode="tall"] .contact-lede { width: calc(300 * var(--s)); margin-top: calc(8 * var(--s)) !important; font-size: calc(14 * var(--s)); line-height: calc(20 * var(--s)); }
+.contact[data-mode="tall"] .contact-channels { width: 100%; max-width: 560px; margin-top: calc(190 * var(--s)); }
+.contact[data-mode="tall"] h2 { font-size: calc(12.4 * var(--s)); }
+.contact[data-mode="tall"] h2 svg { width: calc(23 * var(--s)); height: calc(23 * var(--s)); }
+.contact[data-mode="tall"] ul { gap: calc(9 * var(--s)); margin-top: calc(6 * var(--s)); }
+.contact[data-mode="tall"] li a { height: max(46px, calc(52 * var(--s))); }
+.contact[data-mode="tall"] .contact-tile { width: calc(52 * var(--s)); }
+.contact[data-mode="tall"] .contact-tile svg { width: calc(26 * var(--s)); height: calc(26 * var(--s)); }
+.contact[data-mode="tall"] li a > i { margin: 0 calc(13 * var(--s)) 0 calc(10 * var(--s)); }
+.contact[data-mode="tall"] .contact-who span { font-size: calc(11.2 * var(--s)); letter-spacing: -0.01em; }
+.contact[data-mode="tall"] .contact-foot { position: fixed; left: auto; right: max(20px, 5vw); top: auto; bottom: 22px; height: 28px; }
+.contact[data-mode="tall"] .contact-mark { width: 36px; font-size: 16px; }
+.contact[data-mode="tall"] .contact-mark i { width: 7px; height: 7px; }
+.contact[data-mode="tall"] .contact-foot > i { height: 20px; margin: 0 11px; }
+
+/* A phone on its side: the way there is short, so the invitation and the links stand side by side. */
+@media (max-height: 460px) and (orientation: landscape) {
+  .contact[data-mode="wide"] .contact-intro { left: 24px; top: 62px; }
+  .contact[data-mode="wide"] .contact-index { font-size: 11px; line-height: 14px; }
+  .contact[data-mode="wide"] h1 { margin-top: 8px; font-size: 25px; line-height: 26px; }
+  .contact[data-mode="wide"] .contact-lede { width: 270px; margin-top: 8px !important; font-size: 12px; line-height: 17px; }
+  .contact[data-mode="wide"] .contact-channels { left: auto; right: 24px; top: 66px; width: min(330px, 44vw); }
+  .contact[data-mode="wide"] h2 { height: 24px; font-size: 10.5px; }
+  .contact[data-mode="wide"] h2 svg { width: 20px; height: 20px; margin-right: 8px; }
+  .contact[data-mode="wide"] ul { gap: 8px; }
+  /* (They stand over the astronaut here: a darker ground keeps the addresses easy to read.) */
+  .contact[data-mode="wide"] li a { height: 46px; background: linear-gradient(100deg, rgb(26 12 5 / 0.8), rgb(5 8 9 / 0.84) 32%, rgb(4 12 10 / 0.8)); }
+  .contact[data-mode="wide"] .contact-tile { width: 46px; }
+  .contact[data-mode="wide"] .contact-tile svg { width: 22px; height: 22px; }
+  .contact[data-mode="wide"] li a > i { margin: 0 12px 0 9px; }
+  .contact[data-mode="wide"] .contact-foot { left: auto; right: 24px; top: auto; bottom: 18px; height: 24px; }
+  .contact[data-mode="wide"] .contact-mark { width: 32px; font-size: 14px; }
+  .contact[data-mode="wide"] .contact-foot > i { height: 18px; margin: 0 10px; }
+}
+@media (max-width: 899px), (orientation: portrait), (max-height: 460px) {
+  .intro-root[data-chapter="contact"]:has(.contact[data-entered]) .sound { translate: none; }
+}
+
+/* Reduced motion (globals.css already stops every animation and transition): everything is simply there. */
