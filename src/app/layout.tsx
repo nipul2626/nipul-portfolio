@@ -4,6 +4,7 @@ import "@fontsource-variable/montserrat";
 import "./globals.css";
 import "./about.css";
 import "./skills.css";
+import "./projects.css";
 
 export const metadata: Metadata = {
   title: "Nipul Rathod | Beyond the Code",
@@ -14,8 +15,8 @@ export const viewport: Viewport = { themeColor: "#030206" };
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
-      <html lang="en">
+    <html lang="en">
       <body>{children}</body>
-      </html>
+    </html>
   );
 }
