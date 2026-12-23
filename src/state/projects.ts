@@ -2,7 +2,7 @@ import { create } from "zustand";
 import { ASSIGNMENTS, WORLD_IDS, type WorldId } from "@/config/projectWorlds";
 import { stageFor } from "@/config/projectStages";
 import type { ProjectId } from "@/config/projectsData";
-import { useExperience } from "./experience";
+import { holdChapterStart, releaseChapterStart, useExperience } from "./experience";
 
 /**
  * Projects: what the world and the interface tell each other.
@@ -83,6 +83,31 @@ export function stepVisit(dt: number) {
         if (words === "none" && visitClock.t >= leave.interface) useProjects.setState({ words: "archive" });
         if (visitClock.t >= leave.seconds) useProjects.setState({ phase: "archive", project: null, words: "archive" });
     }
+}
+
+/**
+ * The way to Contact begins at the archive. Asked for from inside a project, it waits (the hold) until the visitor is back there, and the
+ * way back begins at once.
+ */
+export function watchContact() {
+    let holds = false;
+    const look = () => {
+        const { phase } = useProjects.getState();
+        const { held, from, to } = useExperience.getState();
+        const away = to === "projects" && from === to && phase !== "archive";
+        if (away !== holds) {
+            holds = away;
+            if (away) holdChapterStart("contact", "project");
+            else releaseChapterStart("contact", "project");
+        }
+        if (away && held === "contact" && !leaveProject()) hurryVisit(1.8);
+    };
+    const stop = [useProjects.subscribe(look), useExperience.subscribe(look)];
+    look();
+    return () => {
+        stop.forEach((s) => s());
+        if (holds) releaseChapterStart("contact", "project");
+    };
 }
 
 /** Where the words are (CSS px, centre and half size), and how much the picture gives way there: written by the interface, read by the world. */
