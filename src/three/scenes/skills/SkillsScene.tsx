@@ -5,12 +5,14 @@ import { useFrame, useThree } from "@react-three/fiber";
 import { ABOUT_TO_SKILLS, smoothPart } from "@/config/aboutToSkills";
 import { SKILLS } from "@/config/skills";
 import { CATEGORIES } from "@/config/skillsData";
+import { partOf, SKILLS_TO_PROJECTS } from "@/config/skillsToProjects";
 import { transition, useExperience } from "@/state/experience";
 import { useSkills } from "@/state/skills";
 import { chapterGroups, holdChapter, releaseChapter } from "@/three/chapterGroups";
 import { reviewParams } from "@/three/scenes/arrival/review";
 import { claimSingularity, releaseSingularity, singularity } from "@/three/shared/singularity/singularity";
 import { skillsDom } from "@/ui/skills/dom";
+import { departureAt, holeAt } from "./departure";
 import { labelPlaces } from "./labels";
 import { skillsLayout } from "./layout";
 import { orbits, smooth } from "./orbits";
@@ -32,6 +34,9 @@ const part = (t: number, [start, length]: readonly [number, number]) => smooth((
  * its first moment (while About still owns and grows it) under About's falling matter, and takes it over, as it stands, once About offers
  * it. Its entrance then runs on the transition's clock (config/aboutToSkills.ts), so nothing here is replaced, moved or started again.
  * From any other chapter, and in the review preview, the hole starts from nothing and grows while the picture cross-fades in.
+ *
+ * To Projects: the hole takes everything round it, grows, turns to face us and is passed through (departure.ts, leaving.ts). It stays this
+ * chapter's own hole to the end; Projects draws only what is seen inside it, and is all there is once its edge has left the frame.
  */
 export default function SkillsScene() {
     const gl = useThree((s) => s.gl);
@@ -54,6 +59,8 @@ export default function SkillsScene() {
             primed: false,
             /** Opened with no chapter before it (the review preview). */
             direct: false,
+            /** Leaving for Projects: the orbital time at which it began (null: not leaving). */
+            leftAt: null as number | null,
         }),
         [],
     );
@@ -126,6 +133,7 @@ export default function SkillsScene() {
             canvas.removeEventListener("webglcontextlost", lost);
             releaseChapter("skills", "picture");
             setRig(null);
+            taken?.rig.stay();
             taken?.rig.releaseTargets();
             taken?.done();
         };
@@ -176,6 +184,13 @@ export default function SkillsScene() {
             if (!reducedMotion) s.tau += dt * SKILLS.tauRate;
         }
 
+        // Leaving for Projects: from here on the journey's clock says what the hole does.
+        const way = useExperience.getState();
+        if (way.from === "skills" && way.to === "projects" && !reducedMotion) {
+            run.leftAt ??= s.tau;
+            holeAt(s, transition.elapsed, run.leftAt);
+        } else run.leftAt = null;
+
         orbits.step(dt, reducedMotion);
         orbits.emerge(e);
 
@@ -213,6 +228,7 @@ export default function SkillsScene() {
         const dpr = gl.getPixelRatio();
         const F = ABOUT_TO_SKILLS;
         const falling = run.falling && !reducedMotion && to === "skills";
+        const leaving = from === "skills" && to === "projects" && !reducedMotion ? departureAt(transition.elapsed) : null;
         // A cross-fade with the other chapter, over it; out of About's fall, under About's last matter.
         const changing = from !== to;
         if (!changing) {
@@ -224,9 +240,9 @@ export default function SkillsScene() {
             for (const [id, group] of Object.entries(chapterGroups)) if (id !== "skills" && group) group.visible = false;
         }
         const way = changing ? smooth(transition.elapsed / Math.max(1e-3, transition.duration)) : 1;
-        const alpha = changing && !falling ? (to === "skills" ? way : 1 - way) : run.direct && reducedMotion ? Math.min(1, M.entrance / SKILLS.entranceReduced) : 1;
-        rig.screen.renderOrder = changing && !falling ? 40 : 10;
-        rig.screen.visible = !falling || run.fall >= F.draw;
+        const alpha = changing && !falling && !leaving ? (to === "skills" ? way : 1 - way) : run.direct && reducedMotion ? Math.min(1, M.entrance / SKILLS.entranceReduced) : 1;
+        rig.screen.renderOrder = changing && !falling && !leaving ? 40 : 10;
+        rig.screen.visible = leaving ? leaving.t < SKILLS_TO_PROJECTS.alone : !falling || run.fall >= F.draw;
         // Nothing of Skills is to be seen yet. (The very first frame is drawn all the same, unseen: its targets and textures are then in place.)
         if (!rig.screen.visible && run.primed) return;
         run.primed = true;
@@ -235,23 +251,25 @@ export default function SkillsScene() {
         const key = M.frozen ? [alpha, M.t, M.entrance, selected, hovered, group, width, height, dpr, skillsDom.quiet.length].join() : "";
         if (!M.frozen || key !== run.key) {
             run.key = key;
+            const sky = leaving ? leaving.sky : 1;
             const frame: FrameState = {
-                layout,
+                layout: leaving ? { ...layout, s: layout.s * leaving.zoom } : layout,
                 dpr,
                 time: reducedMotion ? 24 : M.t,
-                field: falling ? smoothPart(run.fall, F.field) : part(e, E.field),
+                field: (falling ? smoothPart(run.fall, F.field) : part(e, E.field)) * sky,
                 disc: singularity.state.disc,
                 ring: singularity.state.ring,
                 dust: falling ? smoothPart(run.fall, F.dust) : part(e, E.dust),
-                lanes: part(e, E.lanes),
+                lanes: part(e, E.lanes) * (leaving ? leaving.lanes : 1),
                 labels: part(e, E.labels),
-                beam: run.beam,
+                beam: leaving ? { index: run.beam.index, k: run.beam.k * leaving.beam } : run.beam,
                 hover: run.hover,
                 glow: run.glow,
                 alpha,
                 cover: falling ? smoothPart(run.fall, F.cover) : 1,
-                calm: falling ? smoothPart(run.fall, [F.interface, F.interface + 2.6]) : 1,
+                calm: falling ? smoothPart(run.fall, [F.interface, F.interface + 2.6]) : leaving ? 1 - partOf(leaving.t, SKILLS_TO_PROJECTS.words.panel) : 1,
                 quiet: skillsDom.quiet,
+                leaving,
             };
             rig.draw(gl, frame);
             placeInterface(layout, frame.labels);
