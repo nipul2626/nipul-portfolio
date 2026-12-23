@@ -15,10 +15,15 @@
  * S6, S7 add two original cues on the same 120 BPM grid (same format, unity gain):
  *  - `skillsScore`: the About-to-Skills score, 18 s on the picture's clock plus a 4.5 s resolving tail (about -19 LUFS, -15 at its height);
  *  - `skills`: the Skills theme, a figure that never stops under layered strings (file 0-120 s, loop 24-120 s; about -26 LUFS).
+ *
+ * Projects adds two more (same grid and format, unity gain):
+ *  - `projectsScore`: the Skills-to-Projects score, 22 s on the picture's clock plus a 6 s resolving tail; its climax, the highest and
+ *    loudest place, is the bar line at 20.0 s, when the whole archive stands (about -17 LUFS, -10 at its height);
+ *  - `projects`: the Projects theme, a rolling six under a slow tune (file 0-120 s, loop 24-120 s; about -25 LUFS).
  */
 import type { ChapterId } from "./chapters";
 
-export type CueId = "opening" | "release" | "bed" | "transition" | "about" | "skillsScore" | "skills";
+export type CueId = "opening" | "release" | "bed" | "transition" | "about" | "skillsScore" | "skills" | "projectsScore" | "projects";
 
 export interface CueFile {
     path: string;
@@ -41,6 +46,8 @@ export const SOUNDTRACK = {
         about: { path: "/assets/audio/about/theme.m4a", bytes: 1_981_701, gain: 1, loopStart: 48 },
         skillsScore: { path: "/assets/audio/skills/transition.m4a", bytes: 454_678, gain: 1 },
         skills: { path: "/assets/audio/skills/theme.m4a", bytes: 2_433_557, gain: 1, loopStart: 24, loopEnd: 120 },
+        projectsScore: { path: "/assets/audio/projects/transition.m4a", bytes: 566_830, gain: 1 },
+        projects: { path: "/assets/audio/projects/theme.m4a", bytes: 2_434_193, gain: 1, loopStart: 24, loopEnd: 120 },
     } satisfies Record<CueId, CueFile>,
 
     /** The musical grid, in seconds after ENTER. */
@@ -80,9 +87,9 @@ export const SOUNDTRACK = {
     preferenceKey: "nr-portfolio:sound",
 
     /**
-     * The music each chapter plays at rest. 4C: About has its theme, S7: Skills too; the chapters not built yet keep Arrival's.
+     * The music each chapter plays at rest. 4C: About has its theme, S7: Skills too, and now Projects; the chapter not built yet keeps Arrival's.
      */
-    scenes: { arrival: "bed", about: "about", skills: "skills", projects: "bed", contact: "bed" } satisfies Record<ChapterId, CueId>,
+    scenes: { arrival: "bed", about: "about", skills: "skills", projects: "projects", contact: "bed" } satisfies Record<ChapterId, CueId>,
 
     /**
      * 4C: the Arrival-to-About score and its hand-overs (seconds). The score starts with the transition's clock and, while it plays, is that
@@ -101,6 +108,12 @@ export const SOUNDTRACK = {
      * bar line, as the score resolves. Skip and reduced motion: as `score`.
      */
     skillsScore: { settle: 8, outAt: 4, outFade: 5.5, themeAt: 18, themeFade: 1.5, skipFade: 0.8, themeSkipFade: 1.2 },
+    /**
+     * The Skills-to-Projects score, on the same terms as `skillsScore`: it starts on a bar line of the Skills theme that is playing, which
+     * goes on, untouched, until the score has taken over its pulse (`outAt` to `outAt + outFade`); the picture settles onto the score's clock
+     * within `settle` s; the Projects theme enters at `themeAt`, the end of that clock, on a bar line, while the score resolves into its key.
+     */
+    projectsScore: { settle: 8, outAt: 4, outFade: 5.5, themeAt: 22, themeFade: 3, skipFade: 0.8, themeSkipFade: 1.2 },
     /**
      * 4C perf: a stall of the page while the score plays (a long main-thread task or a long GPU-process task: no frame is drawn, but the
      * audio runs on). A gap between two frames of more than `gap` s and more than `factor` times the page's usual frame gap, after which
