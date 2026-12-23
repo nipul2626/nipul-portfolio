@@ -73,7 +73,8 @@ function placePlanet(copies: ArrivalCopies, p: number) {
  * so the picture, the matter, the text and the score (which drives the same clock) stay together.
  */
 function applyStory(tau: number, copies: ArrivalCopies, has: boolean) {
-    const z = 1 - Math.pow(1 - clamp01(tau / STORY.zoomEnd), 3);
+    // (Eased in as well: the still picture starts to move, it is never pushed.)
+    const z = (1 - Math.pow(1 - clamp01(tau / STORY.zoomEnd), 3)) * smooth(tau / STORY.handOver.zoomIn);
     const Z = STORY.zoom;
     const A = STORY.astronaut;
     const T = STORY.terrain;
@@ -180,7 +181,7 @@ export function Storyboard() {
     const copies = useMemo(() => createArrivalCopies(), []);
     const frame = useMemo(() => new THREE.Vector4(), []);
     const run = useMemo(
-        () => ({ key: "", step: -1, frames: 0, waited: 0, captured: false, attached: null as THREE.Group | null, aboutProbe: null as THREE.Group | null }),
+        () => ({ key: "", step: -1, frames: 0, waited: 0, captured: false, shown: 0, veilFrom: 0, attached: null as THREE.Group | null, aboutProbe: null as THREE.Group | null }),
         [],
     );
 
@@ -207,7 +208,8 @@ export function Storyboard() {
         // cross-fades (SkillsScene.tsx): in both, About's world is simply at rest here.
         const direction = chapters.other === "arrival" ? chapters.direction : null;
         frame.set(framing.cx, framing.cy, framing.wd, framing.hd);
-        const remade = copies.resize(gl, frame);
+        // While the copies are on screen the drawing buffer may change (a window resized, a phone's address bar): they stay.
+        const remade = copies.resize(gl, frame, direction !== null && run.captured);
         // The window this frame is drawn in (4B-6): Arrival's while Arrival is drawn (held, copied or handed back to), About's while
         // About's world plays. Only phones see a difference; on desktop both windows are Arrival's.
         const view = (k: number | null, copying?: CopyKind | null) => {
@@ -215,7 +217,7 @@ export function Storyboard() {
             aboutView.k = k;
             frameAbout(state.camera as THREE.PerspectiveCamera, state.size.width, state.size.height);
             frame.set(framing.cx, framing.cy, framing.wd, framing.hd);
-            copies.resize(gl, frame);
+            copies.resize(gl, frame, run.captured);
             if (copying && copying !== "about") copies.recordView(frame);
         };
         const key = direction ? `${direction}:${duration}` : "";
@@ -225,9 +227,10 @@ export function Storyboard() {
             run.frames = 0;
             run.waited = 0;
             run.captured = false;
+            run.shown = 0;
             copies.uniforms.uHas.value = 0;
         }
-        // A resize remakes the copies: what they showed is gone, so the story goes on without them.
+        // A resize before they were all taken remakes the copies: they are taken again, or the story goes on without them.
         if (remade) copies.uniforms.uHas.value = 0;
 
         // Probes and the overlay live in Arrival's group only while it is mounted next to About.
@@ -310,6 +313,20 @@ export function Storyboard() {
                 showArrival(true);
                 return;
             }
+            const has = run.captured && copies.uniforms.uHas.value > 0;
+            const H = STORY.handOver;
+            if (!reduced && has && run.shown === 0 && elapsed < H.still) {
+                // Arrival, still alive, comes to rest in its own copy.
+                view(0);
+                story.phase = "hold";
+                showAbout(false);
+                showArrival(true);
+                overlay.visible = true;
+                copies.overlayUniforms.uCopy.value = copies.texture("full");
+                copies.overlayUniforms.uAlpha.value = smooth(elapsed / H.still);
+                return;
+            }
+            copies.overlayUniforms.uAlpha.value = 1;
             view(reduced ? null : 1);
             showAbout(true);
             showArrival(false);
@@ -328,7 +345,13 @@ export function Storyboard() {
             }
             story.tau = elapsed;
             story.back = 1;
-            applyStory(elapsed, copies, run.captured && copies.uniforms.uHas.value > 0);
+            applyStory(elapsed, copies, has);
+            // The copy covers About's first frames completely (its first draw, however long, changes nothing on screen), then gives way.
+            if (++run.shown <= 3) run.veilFrom = elapsed;
+            const veil = has ? 1 - smooth((elapsed - run.veilFrom) / H.veil) : 0;
+            copies.veil.visible = veil > 0.001;
+            copies.veilUniforms.uCopy.value = copies.texture("full");
+            copies.veilUniforms.uAlpha.value = veil;
             return;
         }
 
