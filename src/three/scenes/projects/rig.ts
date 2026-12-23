@@ -1,5 +1,6 @@
 import * as THREE from "three";
 import { BELT, NEBULA, PROJECTS_SCENE, STAR } from "@/config/projects";
+import { WORLD_IDS, type WorldId } from "@/config/projectWorlds";
 import type { Quality } from "@/state/experience";
 import { DOWN_MATERIAL, UP_MATERIAL } from "@/three/scenes/skills/shaders";
 import { createWeaveTarget, WEAVE_MATERIAL } from "@/three/shared/singularity/accretion";
@@ -13,7 +14,9 @@ import { RING_MATERIAL, ringProfile } from "./rings";
 import { BELT_MATERIAL, beltInstances, CRYSTALS_MATERIAL, crystalShapes, NEAR_MATERIAL, nearInstances, placeNear, rockShape } from "./solids";
 import { SKY_MATERIAL } from "./sky";
 import { project, type Eye } from "./space";
-import { System, WHOLE, type Reveal, type World } from "./system";
+import { Stages } from "./stages";
+import { System, WHOLE, type Moon, type Reveal, type World } from "./system";
+import { part, starApart, starFor, type VisitFrame } from "./visit";
 
 /**
  * Projects: the chapter's picture as one object, built the way Skills' is. It owns every program, buffer and texture of the Planetary
@@ -21,8 +24,9 @@ import { System, WHOLE, type Reveal, type World } from "./system";
  *
  *   sky      nebula, stars and the neutron star
  *   passage  only on the way here from Skills: the walls between the hole and this place
- *   worlds   far to near: ground, clouds and air, each with its ring, then the moons, the orbits' lines and every free grain
+ *   worlds   far to near: ground, clouds and air, each with its ring and its moons, then every free grain
  *   solids   asteroids, near rocks and crystals, in their own smoothed picture, laid over the worlds
+ *   stage    only on a visit to a world (visit.ts, stages.ts): a platform, ground, loose grains, and the air one comes through
  *   glow     the light that spills (Skills' own passes)
  *   finish   film response, quiet places behind the words
  *
@@ -53,10 +57,15 @@ export interface FrameState {
     calm: number;
     /** The words' places: centre and half size (CSS px), and how much the picture gives way there. */
     quiet: readonly { x: number; y: number; w: number; h: number; k: number }[];
+    /** The visit to a world, and how fast it goes just now (0..1); null in the archive. The world pointed at. Seconds since the last frame. */
+    visit: VisitFrame | null;
+    speed: number;
+    hovered: WorldId | null;
+    dt: number;
 }
 
 /** The finished page: what everything else in this chapter leads to. */
-export const RESTING: Pick<FrameState, "nebula" | "star" | "stars" | "belt" | "near" | "motes" | "reveal" | "add" | "exposure" | "mask" | "passage"> = {
+export const RESTING: Pick<FrameState, "nebula" | "star" | "stars" | "belt" | "near" | "motes" | "reveal" | "add" | "exposure" | "mask" | "passage" | "visit" | "speed" | "hovered" | "dt"> = {
     nebula: { scale: 1, radius: 1e5, light: 1 },
     star: 1,
     stars: 1,
@@ -68,7 +77,14 @@ export const RESTING: Pick<FrameState, "nebula" | "star" | "stars" | "belt" | "n
     exposure: 1,
     mask: null,
     passage: null,
+    visit: null,
+    speed: 0,
+    hovered: null,
+    dt: 0,
 };
+
+/** A world that thins away takes its moons with it. */
+const smoothThere = (k: number) => (k >= 1 ? 1 : k * k * (3 - 2 * k));
 
 const LEVELS = 5;
 const TAU = Math.PI * 2;
@@ -87,6 +103,10 @@ interface WorldParts {
     body: THREE.ShaderMaterial;
     ring: THREE.ShaderMaterial | null;
     crystals: { mesh: THREE.Mesh; material: THREE.ShaderMaterial } | null;
+    /** Its moons: drawn with it, so a nearer world hides them as it hides their own. */
+    moons: { mesh: THREE.Mesh; place: THREE.InstancedBufferAttribute; host: THREE.InstancedBufferAttribute; sun: THREE.InstancedBufferAttribute; list: Moon[] } | null;
+    /** What of it is drawn in the order of distance. */
+    layers: { mesh: THREE.Mesh; at: number }[];
 }
 
 export class ProjectsRig {
@@ -107,8 +127,9 @@ export class ProjectsRig {
     private readonly profiles: THREE.Texture[] = [];
     private readonly geometries: THREE.BufferGeometry[] = [this.tri, this.quad];
     private readonly parts: WorldParts[] = [];
-    private readonly moons: THREE.InstancedBufferGeometry;
     private readonly near: THREE.InstancedBufferGeometry;
+    private readonly nearMesh: THREE.Mesh;
+    private readonly stages: Stages;
     private nearFor = "";
     private readonly passage: THREE.Mesh;
     private readonly shared: U;
@@ -142,12 +163,15 @@ export class ProjectsRig {
             uTouch: { value: new THREE.Vector4(0, 0, 0, PROJECTS_SCENE.pointer.reach) },
             uWeave: { value: this.weave.texture },
             uPath: { value: this.system.paths },
+            uPathLight: { value: this.system.pathLights },
             uBelt: { value: new THREE.Vector4(1, 1, 0, 0) },
             uIn: { value: new THREE.Vector4(1, 1, 1, 1) },
             uRate: { value: TAU / BELT.period },
             uStone: { value: pictures.stone },
             uStoneNormal: { value: pictures.stoneNormal },
             uVeins: { value: this.relief.volcanic?.texture ?? null },
+            uShine: { value: new THREE.Vector3(1, 0.46, 0.22) },
+            uMelt: { value: new THREE.Vector3(1, 0.34, 0.05) },
         };
         const S = this.shared;
         const make = (spec: THREE.ShaderMaterialParameters, uniforms: U, name: string) => {
@@ -163,10 +187,10 @@ export class ProjectsRig {
             assemble: make(ASSEMBLE_MATERIAL, { uFile: { value: null }, uRows: { value: 1 } }, "assemble"),
             sky: make(
                 SKY_MATERIAL,
-                { ...pick("uView", "uEye", "uPivot", "uTouch", "uWeave", "uTime"), uStrands: { value: pictures.strands }, uGas: { value: pictures.gas }, uFlow: { value: pictures.flow }, uNeb: { value: new THREE.Vector4(1, 1, 1, 1e5) }, uStar: { value: new THREE.Vector4(STAR.x, STAR.y, 1, 1) }, uStarsIn: { value: 1 } },
+                { ...pick("uView", "uEye", "uPivot", "uTouch", "uWeave", "uTime"), uStrands: { value: pictures.strands }, uGas: { value: pictures.gas }, uFlow: { value: pictures.flow }, uNeb: { value: new THREE.Vector4(1, 1, 1, 1e5) }, uStar: { value: new THREE.Vector4(STAR.x, STAR.y, 1, 1) }, uStarsIn: { value: 1 }, uWash: { value: new THREE.Vector4() } },
                 "sky",
             ),
-            lay: make(LAY_MATERIAL, { uSolids: { value: null } }, "lay"),
+            lay: make(LAY_MATERIAL, { uSolids: { value: null }, uFloor: { value: new THREE.Vector3(0, -1, 0) } }, "lay"),
             down: make(DOWN_MATERIAL, { uSrc: { value: null }, uTexel: { value: new THREE.Vector2() }, uFirst: { value: 0 } }, "glow-down"),
             up: make(UP_MATERIAL, { uSrc: { value: null }, uBase: { value: null }, uTexel: { value: new THREE.Vector2() }, uSpread: { value: 1 } }, "glow-up"),
             finish: make(
@@ -176,10 +200,10 @@ export class ProjectsRig {
             ),
             passage: make(PASSAGE_MATERIAL, { ...pick("uView", "uWeave", "uTime", "uPivot"), uPass: { value: new THREE.Vector4() } }, "passage"),
             moons: make(MOONS_MATERIAL, { ...pick("uView", "uTime", "uPx"), uRelief: { value: this.relief.rust?.texture ?? null } }, "moons"),
-            lines: make(ORBITS_MATERIAL, pick("uView", "uEye", "uPivot", "uPath", "uPx", "uTime", "uIn"), "orbits"),
-            motes: make(MOTES_MATERIAL, pick("uView", "uEye", "uPivot", "uTouch", "uPath", "uPx", "uTime", "uRate", "uBelt", "uIn"), "motes"),
-            belt: make(BELT_MATERIAL, pick("uView", "uEye", "uPivot", "uTime", "uRate", "uBelt", "uStone", "uStoneNormal", "uVeins"), "belt"),
-            near: make(NEAR_MATERIAL, { ...pick("uView", "uEye", "uPivot", "uTime", "uStone", "uStoneNormal", "uVeins"), uBelt: { value: new THREE.Vector4(1, 1, 0, 0) } }, "near-rocks"),
+            lines: make(ORBITS_MATERIAL, pick("uView", "uEye", "uPivot", "uPath", "uPathLight", "uPx", "uTime", "uIn"), "orbits"),
+            motes: make(MOTES_MATERIAL, pick("uView", "uEye", "uPivot", "uTouch", "uPath", "uPathLight", "uPx", "uTime", "uRate", "uBelt", "uIn"), "motes"),
+            belt: make(BELT_MATERIAL, pick("uView", "uEye", "uPivot", "uTime", "uRate", "uBelt", "uStone", "uStoneNormal", "uVeins", "uShine", "uMelt"), "belt"),
+            near: make(NEAR_MATERIAL, { ...pick("uView", "uEye", "uPivot", "uTime", "uStone", "uStoneNormal", "uVeins", "uShine", "uMelt"), uBelt: { value: new THREE.Vector4(1, 1, 0, 0) } }, "near-rocks"),
         };
 
         const add = (o: THREE.Object3D, order: number, to = this.world) => {
@@ -207,14 +231,21 @@ export class ProjectsRig {
                     uView: S.uView, uWeave: S.uWeave, uColour: { value: pictures.colour[L.surface] }, uRelief: { value: this.relief[L.surface].texture },
                     uPlace: place, uReachOut: { value: L.aura > 0 ? 2.05 : 1 + L.airDepth * 9 + 0.12 }, uSpin: { value: new THREE.Vector4() }, uAxis: { value: world.axis }, uSun: sun,
                     uEmber: { value: new THREE.Vector3(...L.ember) }, uAir: { value: new THREE.Vector3(...L.air) }, uCloud: { value: new THREE.Vector3(...L.cloud) }, uTone: { value: new THREE.Vector3(...L.tone) },
+                    uFault: { value: L.fault ? new THREE.Vector4(...L.fault, 1) : new THREE.Vector4() }, uWake: { value: 0 },
                     uA: { value: new THREE.Vector4(L.emberGain, L.relief, L.gloss, L.sun) }, uB: { value: new THREE.Vector4(L.airDepth, L.airReach, L.cloudGain, L.aura) },
                     uC: { value: new THREE.Vector4(world.presence.glow, world.presence.air, world.presence.halo, 1) },
-                    uRing: { value: world.ring ? new THREE.Vector4(world.ring.n.x, world.ring.n.y, world.ring.n.z, 1) : new THREE.Vector4() },
+                    uRing: { value: world.ring ? new THREE.Vector4(world.ring.n.x, world.ring.n.y, world.ring.n.z, L.ring?.body ? 1 : 0) : new THREE.Vector4() },
                     uRingR: { value: new THREE.Vector2(L.ring?.inner ?? 0, L.ring?.outer ?? 1) }, uPxR: pxr,
                 },
                 `world-${world.id}`,
             );
-            add(new THREE.Mesh(this.quad, body), 10 + i * 4);
+            const layers: WorldParts["layers"] = [];
+            const layer = (mesh: THREE.Mesh, at: number) => {
+                add(mesh, 10 + i * 4 + at);
+                layers.push({ mesh, at });
+                return mesh;
+            };
+            layer(new THREE.Mesh(this.quad, body), 0);
             let ring: THREE.ShaderMaterial | null = null;
             if (L.ring && world.ring) {
                 const profile = ringProfile(L.ring.seed);
@@ -224,40 +255,46 @@ export class ProjectsRig {
                     {
                         uView: S.uView, uWeave: S.uWeave, uTime: S.uTime, uProfile: { value: profile }, uPlace: place, uSun: sun, uPxR: pxr,
                         uN: { value: world.ring.n }, uU: { value: world.ring.u }, uV: { value: world.ring.v }, uIn: { value: new THREE.Vector3(...L.ring.inside) }, uOut: { value: new THREE.Vector3(...L.ring.outside) },
-                        uRingR: body.uniforms.uRingR, uD: { value: new THREE.Vector4(L.ring.body, L.ring.light, 0, L.ring.seed) }, uForm: { value: new THREE.Vector2(1, 1) },
+                        uRingR: body.uniforms.uRingR, uD: { value: new THREE.Vector4(L.ring.body, L.ring.light, 0, L.ring.seed) }, uForm: { value: new THREE.Vector2(1, 1) }, uKind: { value: { dust: 0, lines: 1, modules: 2 }[L.ring.kind ?? "dust"] },
                     },
                     `ring-${world.id}`,
                 );
-                add(new THREE.Mesh(this.quad, ring), 11 + i * 4);
+                layer(new THREE.Mesh(this.quad, ring), 1);
             }
             let crystals: WorldParts["crystals"] = null;
             if (L.crystals) {
-                const material = make(CRYSTALS_MATERIAL, { uView: S.uView, uWeave: S.uWeave, uTime: S.uTime, uPlace: place, uSun: sun, uToView: { value: world.toView }, uAxis: { value: world.axis }, uTurn: { value: 0 }, uGrow: { value: 1 }, uLit: { value: 1 } }, `crystals-${world.id}`);
+                const material = make(CRYSTALS_MATERIAL, { uView: S.uView, uWeave: S.uWeave, uTime: S.uTime, uPlace: place, uSun: sun, uToView: { value: world.toView }, uAxis: { value: world.axis }, uTurn: { value: 0 }, uGrow: { value: 1 }, uLit: { value: 1 }, uWake: { value: 0 }, uDeep: { value: this.deep }, uCover: { value: WORLD_IDS.map(() => new THREE.Vector3(0, 0, -1)) } }, `crystals-${world.id}`);
                 const mesh = new THREE.Mesh(own(crystalShapes()), material);
                 add(mesh, 2, this.hard);
                 crystals = { mesh, material };
             }
-            this.parts.push({ world, body, ring, crystals });
+            let moons: WorldParts["moons"] = null;
+            const list = this.system.moons.filter((m) => m.host === world);
+            if (list.length) {
+                const g = own(new THREE.InstancedBufferGeometry());
+                g.setAttribute("position", this.quad.getAttribute("position"));
+                g.setIndex(this.quad.getIndex());
+                const put = (name: string, size: number) => {
+                    const a = new THREE.InstancedBufferAttribute(new Float32Array(list.length * size), size);
+                    a.setUsage(THREE.DynamicDrawUsage);
+                    g.setAttribute(name, a);
+                    return a;
+                };
+                g.instanceCount = list.length;
+                moons = { mesh: layer(new THREE.Mesh(g, this.m.moons), 2), place: put("iMoon", 4), host: put("iHost", 4), sun: put("iSun", 3), list };
+            }
+            this.parts.push({ world, body, ring, crystals, moons, layers });
         });
-        this.moons = own(new THREE.InstancedBufferGeometry());
-        this.moons.setAttribute("position", this.quad.getAttribute("position"));
-        this.moons.setIndex(this.quad.getIndex());
-        const n = this.system.moons.length;
-        for (const [name, size] of [["iMoon", 4], ["iHost", 4], ["iSun", 3]] as const) {
-            const a = new THREE.InstancedBufferAttribute(new Float32Array(n * size), size);
-            a.setUsage(THREE.DynamicDrawUsage);
-            this.moons.setAttribute(name, a);
-        }
-        this.moons.instanceCount = n;
-        add(new THREE.Mesh(this.moons, this.m.moons), 60);
         add(new THREE.Mesh(this.tri, this.m.lay), 70);
         add(new THREE.Points(own(buildMotes(quality)), this.m.motes), 80);
 
         const rocks = BELT.rocks[quality];
         shapes.forEach((shape, i) => add(new THREE.Mesh(own(beltInstances(shape, Math.floor(rocks / shapes.length), i)), this.m.belt), 1, this.hard));
         this.near = own(nearInstances(boulder));
-        add(new THREE.Mesh(this.near, this.m.near), 3, this.hard);
-        this.geometries.push(...shapes, boulder);
+        this.nearMesh = new THREE.Mesh(this.near, this.m.near);
+        add(this.nearMesh, 3, this.hard);
+        this.stages = new Stages(make, S, boulder, quality, (o, order) => add(o, order, this.hard), add);
+        this.geometries.push(...shapes, boulder, ...this.stages.geometries);
 
         this.screen = new THREE.Mesh(this.tri, this.m.finish);
         this.screen.name = "projects-picture";
@@ -278,6 +315,8 @@ export class ProjectsRig {
         const show = new THREE.Mesh(this.tri, this.m.finish);
         const previous = gl.getRenderTarget();
         const wait: Promise<unknown>[] = [];
+        // What only a visit shows is compiled now too, so that choosing a world for the first time costs nothing.
+        this.stages.all(true);
         try {
             gl.setRenderTarget(rt);
             wait.push(gl.compileAsync(this.world, this.camera), gl.compileAsync(this.hard, this.camera), gl.compileAsync(root, this.camera, new THREE.Scene()));
@@ -286,6 +325,7 @@ export class ProjectsRig {
             wait.push(gl.compileAsync(show, camera, scene), gl.compileAsync(show, camera, new THREE.Scene()));
         } finally {
             gl.setRenderTarget(previous);
+            this.stages.all(false);
         }
         await Promise.all(wait);
         rt.dispose();
@@ -370,46 +410,85 @@ export class ProjectsRig {
         const px = this.size.h / (L.h / L.s);
         S.uPx.value = px;
         S.uTime.value = f.time;
-        v4(S.uEye).set(f.eye.back, f.eye.x, f.eye.y, 0);
         (S.uPivot.value as THREE.Vector2).set(f.eye.px, f.eye.py);
         v4(S.uTouch).set(f.touch.x, f.touch.y, f.touch.k * PROJECTS_SCENE.pointer.push, PROJECTS_SCENE.pointer.reach);
-        v4(S.uBelt).set(f.belt.form, f.belt.light, 0, 0);
-        v4(S.uIn).set(f.motes.wind, f.motes.far, f.motes.near, f.motes.orbits);
-        v4(this.m.near.uniforms.uBelt).set(1, f.near, 1 - f.near, 0);
+        // On a visit the loose things of the archive stay behind (visit.ts).
+        const V = f.visit;
+        const near = f.near * (V ? V.near : 1);
+        v4(S.uBelt).set(f.belt.form, f.belt.light * (V ? 1 - 0.45 * V.way : 1), 0, 0);
+        v4(S.uIn).set(f.motes.wind * (V ? V.lines : 1), f.motes.far, f.motes.near, f.motes.orbits * (V ? V.lines : 1));
+        v4(this.m.near.uniforms.uBelt).set(1, near, 1 - near, 0);
+        this.nearMesh.visible = near > 0.001;
         this.passage.visible = !!f.passage;
         if (f.passage) v4(this.m.passage.uniforms.uPass).set(f.passage.travelled, f.passage.end, f.passage.light, 0);
 
-        this.system.step(f.time, L.mode, f.eye, f.reveal);
+        this.system.step(f.time, L.mode, f.eye, f.reveal, V, f.hovered, f.dt);
+        v4(S.uEye).set(f.eye.back, f.eye.x, f.eye.y, 0);
+        const visited = V ? this.system.worlds.find((w) => w.id === V.id)! : null;
+        this.stages.step(V, visited, L, f.speed);
         const sky = this.m.sky.uniforms;
-        const star = project(f.eye, STAR.x, STAR.y, 1, { x: 0, y: 0, k: 1 });
-        v4(sky.uStar).set(star.x, star.y, star.k, f.star);
-        v4(sky.uNeb).set(f.nebula.scale, NEBULA.strands * f.nebula.light, NEBULA.gas * f.nebula.light, f.nebula.radius);
+        const star = project(f.eye, STAR.x, STAR.y, visited ? starApart(visited.home.depth) : 1, { x: 0, y: 0, k: 1 });
+        let { scale, light } = f.nebula;
+        let starLight = f.star;
+        const wash = v4(sky.uWash);
+        if (V) {
+            // Far behind the world one comes to, the star and its nebula grow a little, then stand where the stage has them.
+            const wide = 1 + (star.k - 1) * 0.55;
+            const k = starFor(V, L.mode, star);
+            scale *= wide * (1 - k) + V.stage.sky.spread * k;
+            light *= 1 + (V.stage.sky.nebula - 1) * k;
+            starLight *= 1 + (V.stage.sky.starLight - 1) * k;
+            wash.set(...(V.stage.sky.wash as [number, number, number]), V.stage.sky.washK * k);
+        } else wash.set(0, 0, 0, 0);
+        const floor = this.m.lay.uniforms.uFloor.value as THREE.Vector3;
+        if (V) {
+            const at = V.stage.platform.place[L.mode].y + V.lower - V.scroll;
+            const uv = (y: number) => 0.5 - (y - L.cy) / (L.h / L.s);
+            floor.set(uv(at - 6), uv(at + 84), 0.93 * part(V.way, [0.5, 0.85]));
+            this.deep.set(at - 4, at + 52, part(V.way, [0.5, 0.85]));
+        } else {
+            floor.set(0, -1, 0);
+            this.deep.set(0, 1, 0);
+        }
+        v4(sky.uStar).set(star.x, star.y, star.k, starLight);
+        v4(sky.uNeb).set(scale, NEBULA.strands * light, NEBULA.gas * light, f.nebula.radius);
         sky.uStarsIn.value = f.stars;
-        for (const { world, body, ring, crystals } of this.parts) {
+        for (const { world, body, ring, crystals, moons, layers } of this.parts) {
+            // The worlds go round the star, so what is in front of what changes with time.
+            for (const { mesh, at } of layers) mesh.renderOrder = 10 + world.rank * 4 + at;
             const u = body.uniforms;
             // A world that is not lit yet is still there, dark against the nebula; one far too small to see is not drawn.
-            v4(u.uPlace).set(world.x, world.y, world.r, world.r * px > 0.3 ? 1 : 0);
+            v4(u.uPlace).set(world.x, world.y, world.r, world.r * px > 0.3 ? world.there : 0);
+            u.uWake.value = world.wake;
+            const air = (u.uAir.value as THREE.Vector3).set(...(world.look.air as [number, number, number]));
+            if (V && world === visited) air.lerp(this.near_.set(...(V.stage.air as [number, number, number])), part(V.way, [0.2, 0.75]));
             v4(u.uSpin).set(world.ground, world.clouds, f.time, 0);
             v4(u.uC).w = world.lit;
             u.uPxR.value = Math.max(world.r * px, 0.5);
             if (ring && world.look.ring) {
                 v4(ring.uniforms.uD).z = ((f.time / world.look.ring.period) * TAU) % TAU;
-                (ring.uniforms.uForm.value as THREE.Vector2).set(world.ringForm, world.lit);
+                (ring.uniforms.uForm.value as THREE.Vector2).set(world.ringForm, world.lit * (world.ringLight / world.look.ring.light) * (1 + 1.1 * world.wake));
+                const n = world.ring!.n;
+                v4(u.uRing).set(n.x, n.y, n.z, world.look.ring.body > 0 ? 1 : 0);
             }
             if (crystals) {
                 crystals.material.uniforms.uTurn.value = (world.ground - world.orbit.spin.start) * TAU;
                 crystals.material.uniforms.uGrow.value = world.grown;
                 crystals.material.uniforms.uLit.value = world.lit;
+                crystals.material.uniforms.uWake.value = world.wake;
                 crystals.mesh.visible = world.grown > 0 && world.r * px > 4;
+                const cover = crystals.material.uniforms.uCover.value as THREE.Vector3[];
+                this.system.worlds.forEach((o, i) => cover[i].set(o.x, o.y, o.rank > world.rank ? o.r : -1));
+            }
+            if (moons) {
+                moons.list.forEach((m, i) => {
+                    moons.place.setXYZW(i, m.x, m.y, m.r * smoothThere(world.there), m.spec.tint);
+                    moons.host.setXYZW(i, world.x, world.y, m.behind ? world.r : 0, world.lit);
+                    moons.sun.setXYZ(i, world.sun.x, world.sun.y, world.sun.z);
+                });
+                moons.place.needsUpdate = moons.host.needsUpdate = moons.sun.needsUpdate = true;
             }
         }
-        const [moon, host, sun] = ["iMoon", "iHost", "iSun"].map((k) => this.moons.getAttribute(k) as THREE.InstancedBufferAttribute);
-        this.system.moons.forEach((m, i) => {
-            moon.setXYZW(i, m.x, m.y, m.r, m.spec.tint);
-            host.setXYZW(i, m.host.x, m.host.y, m.behind ? m.host.r : 0, m.host.lit);
-            sun.setXYZ(i, m.host.sun.x, m.host.sun.y, m.host.sun.z);
-        });
-        for (const a of [moon, host, sun]) a.needsUpdate = true;
         if (this.nearFor !== L.mode) {
             this.nearFor = L.mode;
             placeNear(this.near, L.mode);
@@ -467,6 +546,9 @@ export class ProjectsRig {
         });
     }
     private readonly clearColour = new THREE.Color();
+    /** Where on the page the visited world sinks behind its platform (design px: from, to), and how much. */
+    private readonly deep = new THREE.Vector3();
+    private readonly near_ = new THREE.Vector3();
 
     private run(gl: THREE.WebGLRenderer, material: THREE.ShaderMaterial, to: THREE.WebGLRenderTarget) {
         this.passMesh.material = material;
