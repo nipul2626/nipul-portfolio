@@ -165,6 +165,7 @@ uniform sampler2D uMain, uGlow;
 uniform vec4 uQuiet[3];   // the words' places on the screen: centre, half size (uv, y up)
 uniform vec3 uQuietK;
 uniform float uExposure, uAlpha, uAspect;
+uniform float uCover;      // S5: 1 = the whole picture; 0 = only its light and the shadow, over a chapter that is still falling into it
 float h1(vec2 p) { return fract(52.9829189 * fract(dot(p, vec2(0.06711056, 0.00583715)))); }
 void main() {
   vec4 m = texture2D(uMain, vUv);
@@ -185,7 +186,7 @@ void main() {
   col = mix(col, vec3(mapped), smoothstep(2.0, 9.0, peak) * 0.55);
   col = pow(max(col, 0.0), vec3(1.0 / 2.2));
   col += (h1(gl_FragCoord.xy) - 0.5) / 255.0;
-  gl_FragColor = vec4(col * uAlpha, uAlpha);
+  gl_FragColor = vec4(col * uAlpha, uAlpha * mix(1.0 - m.a, 1.0, uCover));
 }`,
     transparent: true,
     premultipliedAlpha: true,
