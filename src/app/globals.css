@@ -411,6 +411,9 @@ a:focus-visible, button:focus-visible {
 .sound-wave i:nth-child(5) { --h: 0.4; --d: 1.9s; --o: -0.6s; }
 .sound:not([data-state="on"]) .sound-wave i { transform: scaleY(0.07); opacity: 0; }
 .sound:not([data-state="on"]) .sound-wave i::before { animation-play-state: paused; }
+/* On, waiting for the visitor's first press or key (the browser's rule): the strands are there, low and still. */
+.sound[data-waiting] .sound-wave i { transform: scaleY(0.3); opacity: 0.6; }
+.sound[data-waiting] .sound-wave i::before { animation-play-state: paused; }
 @keyframes sound-signal { from { transform: scaleY(0.3); } to { transform: scaleY(1); } }
 
 .sound-label { display: inline-flex; gap: 0.55em; }
