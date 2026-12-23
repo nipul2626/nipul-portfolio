@@ -10,6 +10,7 @@ export const CHAPTER_SCENES: Partial<Record<ChapterId, ComponentType>> = {
     about: lazy(() => import("./scenes/about/AboutScene")),
     skills: lazy(() => import("./scenes/skills/SkillsScene")),
     projects: lazy(() => import("./scenes/projects/ProjectsScene")),
+    contact: lazy(() => import("./scenes/contact/ContactScene")),
 };
 
 /**
@@ -20,4 +21,5 @@ export const CHAPTER_PREPARE: Partial<Record<ChapterId, ComponentType>> = {
     about: lazy(() => import("./scenes/about/prepare/AboutPrepare")),
     skills: lazy(() => import("./scenes/skills/SkillsPrepare")),
     projects: lazy(() => import("./scenes/projects/ProjectsPrepare")),
+    contact: lazy(() => import("./scenes/contact/ContactPrepare")),
 };
