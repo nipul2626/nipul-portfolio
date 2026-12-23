@@ -156,7 +156,7 @@ export const ABOUT_ASSET_BASE = "/assets/about";
 /**
  * ?aboutPreview=1 in development builds or a build made with NEXT_PUBLIC_ARRIVAL_REVIEW=1. Before About opened it was the only way in;
  * since 4C-3 About is in READY_CHAPTERS (config/chapters.ts) and open to every visitor, and this switch only enables the development aids
- * that ask for it (?aboutCollapse=1, ?aboutPerf=1).
+ * that ask for it (?aboutPerf=1).
  */
 export function aboutPreview(): boolean {
     if (typeof window === "undefined") return false;
@@ -335,61 +335,6 @@ export const STORY = {
     arrivalFrames: 3,
     arrivalWait: 0.6,
 } as const;
-
-/**
- * 4B-5: the collapse into the black hole and the hold (blueprint section 9). Development only, behind ?aboutCollapse=1 (aboutCollapse()):
- * SKILLS keeps its notice. Seconds of the collapse clock; every window is [start, end] in which a layer's surface dissolves (outside in,
- * with the shared dissolve noise), each dissolved patch becoming particles at its own depth that spiral into the hole.
- */
-export const COLLAPSE = {
-    duration: 4.4,
-    /** The dev switch: wait at rest, play, hold the black hole, then reform About backward. */
-    dev: { wait: 1.0, hold: 3.0 },
-    panelOut: 0.5,
-    reduced: 0.8,
-    /** The hole: centre (design px; Skills will set its own, measured from its reference), depth, final shadow radius (design px). */
-    hole: { x: 688, y: 384, depth: 900, shadow: 44 },
-    /** Disc: inclination and roll (rad), Einstein radius in shadow radii, survivors' orbit radii in shadow radii, Kepler rate at 2 radii. */
-    disc: { inc: 1.22, roll: -0.12, lens: 1.15, rMin: 1.6, rMax: 6.2, rate: 2.2 },
-    /** The hole forms: shadow, ring, hot inner disc (start, end). */
-    shadow: [2.6, 4.4],
-    ring: [3.0, 4.4],
-    innerDisc: [3.2, 4.4],
-    /** Every surface's push toward the hole: the world's scale at the hole's depth at the end (the camera never moves). */
-    push: 1.05,
-    windows: {
-        gather: [0.0, 0.4],
-        stars: [0.3, 1.5],
-        dust: [0.3, 1.5],
-        farClouds: [0.3, 1.5],
-        nearClouds: [0.6, 2.0],
-        distant: [0.8, 1.8],
-        mid: [1.1, 2.1],
-        near: [1.4, 2.4],
-        planet: [0.8, 2.4],
-        asteroids: [1.0, 2.2],
-        hero: [1.4, 2.4],
-        portrait: [1.8, 3.4],
-    },
-    /** Seconds from a particle's birth to the hole (those that are absorbed), and the longest a survivor takes to reach its orbit. */
-    life: [0.8, 1.4],
-    settle: [0.9, 1.8],
-    /** Emitter sizes per tier (points); low is about 40% of high. */
-    emit: {
-        ridges: { high: 85000, medium: 56000, low: 34000 },
-        planet: { high: 30000, medium: 20000, low: 12000 },
-        clouds: { high: [192, 108], medium: [160, 90], low: [120, 68] },
-    },
-    /** Survivors (they settle on the disc and stay), and the cap on live particles at the peak (born, not yet absorbed). */
-    survivors: { high: 120000, medium: 70000, low: 36000 },
-    liveCap: { high: 260000, medium: 170000, low: 95000 },
-} as const;
-
-/** The collapse's development switch (review and development builds only): ?aboutCollapse=1 together with ?aboutPreview=1. */
-export function aboutCollapse(): boolean {
-    if (!aboutPreview()) return false;
-    return new URLSearchParams(window.location.search).get("aboutCollapse") === "1";
-}
 
 export const ABOUT_FRAMING = { focusX: 387, focusY: 452 } as const;
 
