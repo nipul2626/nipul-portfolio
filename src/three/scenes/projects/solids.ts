@@ -1,6 +1,7 @@
 import * as THREE from "three";
 import { mergeVertices } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 import { BELT } from "@/config/projects";
+import { WORLD_IDS } from "@/config/projectWorlds";
 import { seeded } from "@/three/scenes/skills/points";
 import { VIEW_GLSL } from "@/three/scenes/skills/shaders";
 import { SPACE_GLSL } from "./space";
@@ -73,6 +74,7 @@ const ROCK_FRAGMENT = /* glsl */ `
 precision highp float;
 uniform sampler2D uStone, uStoneNormal, uVeins;
 uniform float uTime;
+uniform vec3 uShine, uMelt;   // what the near rocks catch, and the heat in their cracks
 varying vec3 vN, vP, vLocalN, vSun; varying vec4 vLook;   // light, warmth, texture scale, veins
 varying mat3 vTurn;
 void main() {
@@ -94,11 +96,11 @@ void main() {
   c += vec3(1.0, 0.42, 0.55) * rim * 0.20 * (0.4 + grey);
   if (vLook.w > 0.0) {
     // Near the eye they stand almost in the dark; only what is turned to the star catches it.
-    c = c * 0.36 + ground * vec3(1.0, 0.46, 0.22) * pow(diff, 2.2) * 2.6 + vec3(1.0, 0.36, 0.16) * rim * 0.16;
+    c = c * 0.36 + ground * uShine * pow(diff, 2.2) * 2.6 + uShine * vec3(1.0, 0.78, 0.73) * rim * 0.16;
     // Heat in the cracks.
     float v = texture2D(uVeins, p.xy * 0.24 + vec2(0.1, 0.5)).z * w.z + texture2D(uVeins, p.yz * 0.24 + vec2(0.1, 0.5)).z * w.x + texture2D(uVeins, p.zx * 0.24 + vec2(0.1, 0.5)).z * w.y;
     v = v * v * 4.0 * (0.75 + 0.25 * sin(uTime * 0.35 + vP.x * 3.0 + vP.y * 2.0)) * vLook.w;
-    c += pow(vec3(1.0, 0.34, 0.05), vec3(1.0 / (0.42 + v))) * v * v * 2.6 + vec3(1.0, 0.24, 0.04) * v * 0.12;
+    c += pow(uMelt, vec3(1.0 / (0.42 + v))) * v * v * 2.6 + uMelt * vec3(1.0, 0.7, 0.8) * v * 0.12;
   }
   gl_FragColor = vec4(c * vLook.x, 1.0);
 }`;
@@ -127,7 +129,7 @@ void main() {
   vec2 at = STAR + vec2(c * e.x - s * e.y, s * e.x + c * e.y) + vec2(0.0, iPath.z + 1.6 * sin(uTime * 0.11 + sd * 40.0));
   float depth = 1.0 - 0.42 * sin(a);
   vec3 v = seenAt(at, depth);
-  float r = iPath.w * (1.05 + 0.45 * sin(a)) * smoothstep(0.0, 0.7, there) * smoothstep(0.0, 0.25, form) * v.z;
+  float r = iPath.w * (1.05 + 0.45 * sin(a)) * smoothstep(0.0, 0.7, there) * smoothstep(0.0, 0.25, form) * v.z * (1.0 - smoothstep(3.0, 6.0, v.z));
   mat3 R = turn(normalize(vec3(sin(sd * 70.0), cos(sd * 110.0), sin(sd * 50.0 + 1.0))), sd * 60.0 + uTime * (0.02 + 0.05 * fract(sd * 37.0)));
   vec3 q = R * (position * iForm.xyz);
   vLocalN = normalize(normal / iForm.xyz);
@@ -169,13 +171,38 @@ void main() {
   vec3 v = vec3(at, 1.0);
   vec2 here = at + vec2(q.x, -q.y) * iPlace.z, to = STAR - here;
   vSun = normalize(vec3(to.x, -to.y, 10.0));
-  vLook = vec4(uBelt.y * 0.54, 0.45, 1.3, iTurn.w);
+  vLook = vec4(uBelt.y * 0.42, 0.45, 1.3, iTurn.w);
   gl_Position = toClip(v.xy + vec2(q.x, -q.y) * iPlace.z * v.z);
   gl_Position.z = clamp(iPlace.w - q.z * iPlace.z * 0.0006, 0.0, 2.0) - 1.0;
 }`,
     fragmentShader: ROCK_FRAGMENT,
     side: THREE.FrontSide,
 };
+
+/** What a crystal looks like: `foot` and `tip` are the colours of the light held in it. */
+const GEM_GLSL = /* glsl */ `
+uniform sampler2D uWeave;
+uniform float uTime;
+varying vec3 vN; varying vec4 vGem;
+vec3 gemLight(vec3 sun, vec3 foot, vec3 tip) {
+  vec3 n = normalize(vN);
+  if (n.z < 0.0) n = -n;
+  float h = vGem.x, fres = pow(1.0 - n.z, 2.2), diff = max(0.0, dot(n, sun));
+  // Light held inside: planes that shift as it turns, hotter at the foot.
+  vec4 W = textureLod(uWeave, vec2(vGem.z * 0.5 + n.x * 0.35 + vGem.y, h * 0.6 + n.y * 0.4 + vGem.y * 3.0), 2.0);
+  vec3 body = mix(foot, tip, smoothstep(0.05, 0.75, h)), pale = mix(tip, vec3(max(tip.r, max(tip.g, tip.b))), 0.5);
+  // Each face holds the light differently: some almost dark, some clear.
+  float facet = 0.5 + 0.5 * sin(floor(vGem.z * 6.0) * 2.4 + vGem.y * 37.0 + dot(n, vec3(3.1, 1.7, 2.3)));
+  float inner = 0.10 + 0.55 * W.z * W.z + 0.9 * W.y * W.x;
+  vec3 c = body * inner * (0.35 + 0.95 * facet) * (0.75 + 0.25 * sin(uTime * 0.3 + vGem.y * 20.0));
+  c += foot * exp(-h * 5.0) * 0.30;
+  c += body * diff * (0.14 + 0.42 * facet) + pale * 1.25 * pow(max(0.0, dot(reflect(-sun, n), vec3(0.0, 0.0, 1.0))), 14.0) * 1.8;
+  c += tip * 1.35 * fres * 0.55;
+  // Bright edges between the faces.
+  float e = abs(fract(vGem.z * 6.0) - 0.5) * 2.0;
+  return c + (0.5 * foot + pale * 0.9) * smoothstep(0.90, 1.0, e) * 0.55 * smoothstep(0.0, 0.2, h);
+}
+`;
 
 /** Crystals: hexagonal, pointed, half clear. They stand on their world (its radii) and turn with its ground; it hides their feet. */
 export const CRYSTALS_MATERIAL: THREE.ShaderMaterialParameters = {
@@ -186,7 +213,7 @@ attribute vec4 aGem;     // height along the crystal 0..1, its own number, share
 uniform vec4 uPlace;
 uniform mat3 uToView, uAxis;
 uniform float uTurn, uGrow;
-varying vec3 vN, vV; varying vec4 vGem;
+varying vec3 vN, vV; varying vec4 vGem; varying vec2 vAt;
 void main() {
   float c = cos(uTurn), s = sin(uTurn);
   mat3 T = mat3(c, 0.0, -s, 0.0, 1.0, 0.0, s, 0.0, c);
@@ -195,33 +222,25 @@ void main() {
   vec3 foot = normalize(position) * 0.93;
   vec3 b = T * (uAxis * mix(foot, position, g));
   vV = uToView * b; vN = normalize(uToView * (T * (uAxis * normal))); vGem = aGem;
+  vAt = uPlace.xy + vec2(vV.x, -vV.y) * uPlace.z;
   gl_Position = g > 0.002 && uPlace.w > 0.0 ? toClip(uPlace.xy + vec2(vV.x, -vV.y) * uPlace.z) : vec4(2.0, 2.0, 2.0, 1.0);
   gl_Position.z = clamp(-0.92 - vV.z * 0.02, -1.0, 1.0);
 }`,
     fragmentShader: /* glsl */ `
 precision highp float;
-uniform sampler2D uWeave;
 uniform vec3 uSun;
-uniform float uTime, uLit;
-varying vec3 vN, vV; varying vec4 vGem;
+uniform float uLit, uWake;
+uniform vec3 uDeep;      // where they sink into the dark behind a platform: from, to (design px), how much
+uniform vec3 uCover[${WORLD_IDS.length}];   // the worlds in front of theirs: place, radius (below 0: not in front)
+varying vec3 vV; varying vec2 vAt;
+${GEM_GLSL}
 void main() {
+  for (int i = 0; i < ${WORLD_IDS.length}; i++) if (distance(vAt, uCover[i].xy) < uCover[i].z) discard;
   float r = length(vV.xy);
   if (r < 1.0 && vV.z < sqrt(1.0 - r * r)) discard;
-  vec3 n = normalize(vN);
-  if (n.z < 0.0) n = -n;
-  float h = vGem.x, fres = pow(1.0 - n.z, 2.2), diff = max(0.0, dot(n, uSun));
-  // Light held inside: planes that shift as it turns, hotter at the foot.
-  vec4 W = textureLod(uWeave, vec2(vGem.z * 0.5 + n.x * 0.35 + vGem.y, h * 0.6 + n.y * 0.4 + vGem.y * 3.0), 2.0);
-  vec3 foot = vec3(1.9, 0.62, 0.13), tip = vec3(1.35, 0.44, 0.46);
-  vec3 body = mix(foot, tip, smoothstep(0.05, 0.75, h));
-  float inner = 0.16 + 0.55 * W.z * W.z + 0.9 * W.y * W.x;
-  vec3 c = body * inner * (0.75 + 0.25 * sin(uTime * 0.3 + vGem.y * 20.0));
-  c += body * diff * 0.75 + vec3(1.5, 0.95, 1.15) * pow(max(0.0, dot(reflect(-uSun, n), vec3(0.0, 0.0, 1.0))), 14.0) * 1.8;
-  c += vec3(1.5, 0.62, 0.95) * fres * 0.7;
-  // Bright edges between the faces.
-  float e = abs(fract(vGem.z * 6.0) - 0.5) * 2.0;
-  c += vec3(2.0, 1.15, 0.85) * smoothstep(0.90, 1.0, e) * 0.55 * smoothstep(0.0, 0.2, h);
-  gl_FragColor = vec4(c * uLit, 1.0);
+  // Where they leave the ground they stand in its shade.
+  float out_ = smoothstep(0.985, 1.07, length(vV));
+  gl_FragColor = vec4(gemLight(uSun, vec3(1.9, 0.46, 0.05), vec3(1.10, 0.15, 0.50)) * uLit * (0.22 + 0.78 * out_) * (1.0 + 0.5 * uWake), 1.0) * (1.0 - uDeep.z * smoothstep(uDeep.x, uDeep.y, vAt.y));
 }`,
     side: THREE.DoubleSide,
 };
@@ -285,9 +304,8 @@ export function placeNear(g: THREE.InstancedBufferGeometry, mode: "wide" | "tall
     for (const a of [place, turn, stretch]) a.needsUpdate = true;
 }
 
-/** The crystals of the ringed world, as they stand at rest (view frame, radii): a few great ones, a crowd of small ones, some on the far side. */
-export function crystalShapes(): THREE.BufferGeometry {
-    const rnd = seeded(31);
+/** Makes crystals: `add` one (foot, the way it leans, height, radius, its own number 0..1), then `build` them all as one shape. */
+function gems() {
     const pos: number[] = [];
     const nor: number[] = [];
     const gem: number[] = [];
@@ -332,6 +350,20 @@ export function crystalShapes(): THREE.BufferGeometry {
             face([q3, q2, tip], [0.8, 0.8, 1], [s0, s1, (s0 + s1) / 2]);
         }
     };
+    const build = () => {
+        const g = new THREE.BufferGeometry();
+        g.setAttribute("position", new THREE.BufferAttribute(Float32Array.from(pos), 3));
+        g.setAttribute("normal", new THREE.BufferAttribute(Float32Array.from(nor), 3));
+        g.setAttribute("aGem", new THREE.BufferAttribute(Float32Array.from(gem), 4));
+        return g;
+    };
+    return { add, build };
+}
+
+/** The crystals of the ringed world, as they stand at rest (view frame, radii): a few great ones, a crowd of small ones, some on the far side. */
+export function crystalShapes(): THREE.BufferGeometry {
+    const rnd = seeded(31);
+    const { add, build } = gems();
     const cluster = (dir: THREE.Vector3, spread: number, large: number, small: number, scale: number) => {
         const t1 = new THREE.Vector3(0.2, 0.9, 0.1).cross(dir).normalize();
         const t2 = dir.clone().cross(t1);
@@ -348,10 +380,78 @@ export function crystalShapes(): THREE.BufferGeometry {
     cluster(new THREE.Vector3(0.72, 0.52, 0.42).normalize(), 0.34, 5, 26, 1);
     cluster(new THREE.Vector3(-0.86, -0.24, 0.3).normalize(), 0.22, 1, 14, 0.62);
     cluster(new THREE.Vector3(0.88, -0.02, 0.42).normalize(), 0.2, 0, 12, 0.7);
-    const g = new THREE.BufferGeometry();
-    g.setAttribute("position", new THREE.BufferAttribute(Float32Array.from(pos), 3));
-    g.setAttribute("normal", new THREE.BufferAttribute(Float32Array.from(nor), 3));
-    g.setAttribute("aGem", new THREE.BufferAttribute(Float32Array.from(gem), 4));
+    // And round the rest of it, so that some always stand on its edge as it turns.
+    cluster(new THREE.Vector3(-0.35, 0.6, -0.72).normalize(), 0.32, 4, 22, 0.9);
+    cluster(new THREE.Vector3(0.45, -0.3, -0.84).normalize(), 0.24, 2, 16, 0.7);
+    cluster(new THREE.Vector3(-0.3, 0.5, 0.81).normalize(), 0.22, 2, 16, 0.55);
+    return build();
+}
+
+/** What stands and lies at the foot of a showcase (config/projectStages.ts `ground`): boulders in a ridge that is highest at the sides. */
+const RIDGE = [
+    [-150, 712, 150, 0.6, 1.2, 0.2, 3.04, 1.5, 0.8], [18, 778, 142, 1.9, 0.8, 0.12, 2.66, 1.7, 0.56], [214, 806, 118, 2.6, 2.7, 0.1, 2.28, 1.7, 0.5], [420, 826, 104, 0.4, 0.2, -0.06, 1.71, 1.9, 0.46],
+    [640, 838, 108, 3.6, 1.1, 0.05, 1.52, 2.1, 0.4], [880, 834, 108, 5.1, 2.2, -0.05, 1.52, 2, 0.44], [1110, 808, 116, 1.4, 0.5, -0.1, 2.09, 1.8, 0.52], [1312, 768, 144, 0.9, 2.2, -0.2, 2.66, 1.5, 0.62], [1486, 700, 156, 2.1, 0.4, -0.4, 3.04, 1.4, 0.8],
+] as const;
+
+export function ridgeInstances(shape: THREE.BufferGeometry): THREE.InstancedBufferGeometry {
+    const g = nearInstances(shape);
+    const n = RIDGE.length;
+    const [place, turn, stretch] = [new Float32Array(n * 4), new Float32Array(n * 4), new Float32Array(n * 3)];
+    RIDGE.forEach(([x, y, r, tx, ty, tz, veins, wide, high], i) => {
+        place.set([x, y, r, 0.1 + i * 0.002], i * 4);
+        turn.set([tx, ty, tz, veins], i * 4);
+        stretch.set([wide, high, 1], i * 3);
+    });
+    g.setAttribute("iPlace", new THREE.InstancedBufferAttribute(place, 4));
+    g.setAttribute("iTurn", new THREE.InstancedBufferAttribute(turn, 4));
+    g.setAttribute("iStretch", new THREE.InstancedBufferAttribute(stretch, 3));
+    g.instanceCount = n;
     return g;
 }
 
+/** Crystals on that ridge (design px, y up): clusters at both sides, a few lost ones between. */
+export function ridgeCrystals(seed: number): THREE.BufferGeometry {
+    const rnd = seeded(700 + seed);
+    const { add, build } = gems();
+    const cluster = (x: number, y: number, large: number, small: number, tall: number, spread: number) => {
+        for (let i = 0; i < large + small; i++) {
+            const big = i < large;
+            const o = (big ? 0.55 : 1) * spread * (rnd() * 2 - 1);
+            const h = tall * (big ? 0.62 + 0.38 * rnd() : 0.16 + 0.3 * rnd());
+            add(new THREE.Vector3(x + o, -y - 0.12 * Math.abs(o) - 4, big ? 0 : 14 * rnd()), new THREE.Vector3((o / spread) * 0.55 + (rnd() - 0.5) * 0.35, 1, 0.3 * rnd()), h, h * (0.13 + 0.05 * rnd()), rnd());
+        }
+    };
+    cluster(6, 712, 4, 12, 92, 50);
+    cluster(-108, 664, 3, 8, 110, 46);
+    cluster(236, 760, 2, 8, 44, 30);
+    cluster(1352, 700, 4, 13, 104, 52);
+    cluster(1466, 650, 3, 8, 116, 46);
+    cluster(1150, 762, 2, 9, 40, 34);
+    cluster(866, 800, 0, 5, 40, 24);
+    return build();
+}
+
+/** The same crystals as the ringed world's, standing free: in a stage's own colours. */
+export const RIDGE_CRYSTALS_MATERIAL: THREE.ShaderMaterialParameters = {
+    vertexShader: /* glsl */ `
+precision highp float;
+${VIEW_GLSL}
+attribute vec4 aGem;
+uniform vec4 uBelt;       // as for the rocks: light at y, slid out at z
+uniform vec2 uPivot;
+varying vec3 vN; varying vec4 vGem;
+void main() {
+  vN = normal; vGem = aGem;
+  vec2 at = vec2(position.x, -position.y);
+  at += normalize(vec2(at.x, 760.0) - uPivot) * uBelt.z * 420.0;
+  gl_Position = toClip(at);
+  gl_Position.z = clamp(-0.93 - position.z * 0.0004, -0.948, -0.9);
+}`,
+    fragmentShader: /* glsl */ `
+precision highp float;
+uniform vec4 uBelt;
+uniform vec3 uFootC, uTipC;
+${GEM_GLSL}
+void main() { gl_FragColor = vec4(gemLight(normalize(vec3(0.2, 0.75, 0.62)), uFootC, uTipC) * uBelt.y, 1.0); }`,
+    side: THREE.DoubleSide,
+};
