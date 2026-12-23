@@ -24,6 +24,8 @@ void main() { vText = aText; gl_Position = toClip(position.xy); }`,
     fragmentShader: /* glsl */ `
 precision highp float;
 uniform sampler2D uText;
+uniform float uShare[${CATEGORIES.length}];
+uniform float uGone[${CATEGORIES.length}];   // leaving for Projects: how far each label is gone (0 at rest)
 varying vec3 vText;
 void main() {
   float m = texture2D(uText, vText.xy).r;
@@ -31,6 +33,8 @@ void main() {
   float on = smoothstep(1.0, 2.0, vText.z);
   vec3 c = mix(vec3(1.25, 0.72, 1.0), vec3(1.65, 0.98, 0.52), on);
   float a = min(vText.z, 1.0);
+  int row = int(floor(vText.y * ${CATEGORIES.length}.0));
+  if (uGone[row] > 0.0) a *= smoothstep(uGone[row] - 0.10, uGone[row], vText.x / uShare[row] + 0.02) * step(uGone[row], 0.999);
   gl_FragColor = vec4(c * (m * (0.8 + 0.45 * on) + halo * (0.05 + 0.16 * on)) * a, m * 0.55 * a);
 }`,
     transparent: true,
