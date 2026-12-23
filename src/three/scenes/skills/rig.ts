@@ -40,8 +40,12 @@ export interface FrameState {
     hover: { index: number; k: number };
     /** Per category: its label's light. */
     glow: Float32Array;
-    /** Share of the picture's light that is let through (reduced motion's cross-fade). */
+    /** Share of the picture that is shown (a cross-fade with another chapter). */
     alpha: number;
+    /** S5: 1, the picture is all there is; below, what is still behind it shows through everything but the shadow (About falling in). */
+    cover: number;
+    /** S5: how far the picture has given way behind the words (0..1, a share of each `quiet` strength). */
+    calm: number;
     /** The words' places: centre and half size (CSS px), and how much the picture gives way there. */
     quiet: readonly { x: number; y: number; w: number; h: number; k: number }[];
 }
@@ -122,7 +126,7 @@ export class SkillsRig {
             up: make(UP_MATERIAL, { uSrc: { value: null }, uBase: { value: null }, uTexel: { value: new THREE.Vector2() }, uSpread: { value: 1 } }, "glow-up"),
             finish: make(
                 FINISH_MATERIAL,
-                { uMain: { value: null }, uGlow: { value: null }, uQuiet: { value: [new THREE.Vector4(), new THREE.Vector4(), new THREE.Vector4()] }, uQuietK: { value: new THREE.Vector3() }, uExposure: { value: 1 }, uAlpha: { value: 0 }, uAspect: { value: 1 } },
+                { uMain: { value: null }, uGlow: { value: null }, uQuiet: { value: [new THREE.Vector4(), new THREE.Vector4(), new THREE.Vector4()] }, uQuietK: { value: new THREE.Vector3() }, uExposure: { value: 1 }, uAlpha: { value: 0 }, uCover: { value: 1 }, uAspect: { value: 1 } },
                 "finish",
             ),
             points: make(
@@ -314,6 +318,7 @@ export class SkillsRig {
         F.uMain.value = T.main.texture;
         F.uGlow.value = src.texture;
         F.uAlpha.value = f.alpha;
+        F.uCover.value = f.cover;
         F.uExposure.value = hole.intensity;
         F.uAspect.value = L.w / L.h;
         const q = F.uQuiet.value as THREE.Vector4[];
@@ -321,7 +326,7 @@ export class SkillsRig {
         q.forEach((v, i) => {
             const r = f.quiet[i];
             if (r) v.set(r.x / L.w, 1 - r.y / L.h, r.w / L.w, r.h / L.h);
-            k.setComponent(i, r ? r.k : 0);
+            k.setComponent(i, r ? r.k * f.calm : 0);
         });
     }
 
