@@ -15,7 +15,7 @@ const LIGHTS = [
 ] as const;
 
 /** Reflection environments are rooms made of glowing panels: [colour, intensity, width, height, position]. */
-type Panel = readonly [string, number, number, number, readonly [number, number, number]];
+export type Panel = readonly [string, number, number, number, readonly [number, number, number]];
 
 const ENV_ASTRONAUT: Panel[] = [
     ["#ffb15a", 8, 10, 8, [-8, 3, -6]],
@@ -50,6 +50,14 @@ function room(panels: Panel[]) {
     return scene;
 }
 
+/** One blurred reflection map for each room. */
+export function makeEnvironments(gl: THREE.WebGLRenderer, rooms: readonly Panel[][]): THREE.Texture[] {
+    const pmrem = new THREE.PMREMGenerator(gl);
+    const made = rooms.map((panels) => pmrem.fromScene(room(panels), 0.02).texture);
+    pmrem.dispose();
+    return made;
+}
+
 type Environments = { astronaut: THREE.Texture; rock: THREE.Texture };
 const cache = new WeakMap<THREE.WebGLRenderer, Environments>();
 
@@ -64,28 +72,31 @@ export function useEnvironments(): Environments {
     return useMemo(() => {
         const hit = cache.get(gl);
         if (hit) return hit;
-        const pmrem = new THREE.PMREMGenerator(gl);
-        const made = {
-            astronaut: pmrem.fromScene(room(ENV_ASTRONAUT), 0.02).texture,
-            rock: pmrem.fromScene(room(ENV_ROCK), 0.02).texture,
-        };
-        pmrem.dispose();
+        const [astronaut, rock] = makeEnvironments(gl, [ENV_ASTRONAUT, ENV_ROCK]);
+        const made = { astronaut, rock };
         cache.set(gl, made);
         return made;
     }, [gl]);
 }
 
+export interface LightSpec {
+    colour: string;
+    intensity: number;
+    position: readonly [number, number, number];
+    target: readonly [number, number, number];
+}
+
+export function makeLights(specs: readonly LightSpec[]): THREE.DirectionalLight[] {
+    return specs.map((l) => {
+        const light = new THREE.DirectionalLight(l.colour, l.intensity);
+        light.position.set(l.target[0] + l.position[0], l.target[1] + l.position[1], l.target[2] + l.position[2]);
+        light.target.position.set(l.target[0], l.target[1], l.target[2]);
+        return light;
+    });
+}
+
 export function ArrivalLights() {
-    const rig = useMemo(
-        () =>
-            LIGHTS.map((l) => {
-                const light = new THREE.DirectionalLight(l.colour, l.intensity);
-                light.position.set(l.target[0] + l.position[0], l.target[1] + l.position[1], l.target[2] + l.position[2]);
-                light.target.position.set(l.target[0], l.target[1], l.target[2]);
-                return light;
-            }),
-        [],
-    );
+    const rig = useMemo(() => makeLights(LIGHTS), []);
     return (
         <>
             {rig.map((light, i) => (
