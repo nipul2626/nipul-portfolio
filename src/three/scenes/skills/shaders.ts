@@ -86,6 +86,7 @@ ${HOLE_UNIFORMS}
 ${ACCRETION_GLSL}
 uniform sampler2D uField;
 uniform float uTime, uIn;
+uniform float uFlare;      // leaving for Projects: extra light of the photon sphere (0 at rest)
 float h1(vec2 p) { vec3 q = fract(vec3(p.xyx) * 0.1031); q += dot(q, q.yzx + 33.33); return fract((q.x + q.y) * q.z); }
 vec3 stars(vec2 p, float cell, float keep, float size) {
   vec2 g = floor(p / cell), f = p / cell - g;
@@ -112,6 +113,10 @@ void main() {
     float co = cos(uRoll), si = sin(uRoll);
     vec2 u = vec2(co * p.x + si * p.y, -si * p.x + co * p.y) / rs;
     vec4 L = singularityLight(vec2(u.x, -u.y));
+    if (uFlare > 0.0) {
+      float off = length(u) - SHADOW_RS * 1.03;
+      L.rgb *= 1.0 + uFlare * exp(-off * off * (off < 0.0 ? 40.0 : 5.0));
+    }
     c = c * (1.0 - L.a) + L.rgb;
     dark = 1.0 - smoothstep(SHADOW_RS * 0.8, SHADOW_RS * 1.01, length(u));
     dark *= 1.0 - smoothstep(0.02, 0.5, max(L.r, L.g));
