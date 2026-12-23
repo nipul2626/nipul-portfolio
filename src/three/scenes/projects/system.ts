@@ -92,8 +92,8 @@ export class System {
         this.moons = this.worlds.flatMap((host) => host.orbit.moons.map((spec) => ({ host, spec, x: 0, y: 0, r: 0, behind: false })));
     }
 
-    /** Everything for the moment `t` (s), seen from `eye`; on a visit the eye is put where the chosen world is seen as the visit has it. */
-    step(t: number, mode: ProjectsMode, eye: Eye, reveal: Reveal, visit: VisitFrame | null, hovered: WorldId | null, dt: number) {
+    /** Everything for the moment `t` (s), seen from `eye`; on a visit the eye is put where the chosen world is seen as the visit has it. `settle` may move a world once more (Contact). */
+    step(t: number, mode: ProjectsMode, eye: Eye, reveal: Reveal, visit: VisitFrame | null, hovered: WorldId | null, dt: number, settle?: (w: World) => void) {
         this.worlds.forEach((w, i) => {
             const P = w.orbit.path[mode];
             const { spin, year } = w.orbit;
@@ -136,6 +136,7 @@ export class System {
             w.x = spot.x;
             w.y = spot.y;
             w.r = H.r * spot.k;
+            settle?.(w);
             if (!visit || !chosen) continue;
             if (w !== chosen) {
                 w.there = visit.others * (1 - part(spot.k, [2.2, 4.5]));
