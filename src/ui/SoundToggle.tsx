@@ -21,6 +21,8 @@ export function SoundToggle() {
     const loadState = useExperience((s) => s.loadState);
     const soundOn = useExperience((s) => s.soundOn);
     const available = useExperience((s) => s.audioAvailable);
+    // On, but this browser starts audio only after a first press or key: the control says On, and its strands lie still until then.
+    const waiting = useExperience((s) => s.soundOn && s.soundWaiting);
 
     if (intro === "boot" || loadState === "failed") return null;
 
@@ -30,10 +32,11 @@ export function SoundToggle() {
             type="button"
             className="sound"
             data-state={state}
+            data-waiting={waiting || undefined}
             aria-label={available ? "Sound" : SOUNDTRACK.text.unavailable}
             aria-pressed={available ? soundOn : undefined}
             aria-disabled={available ? undefined : true}
-            title={available ? undefined : SOUNDTRACK.text.unavailable}
+            title={!available ? SOUNDTRACK.text.unavailable : waiting ? SOUNDTRACK.text.waiting : undefined}
             onClick={() => {
                 if (available) setSoundEnabled(!soundOn);
             }}
