@@ -1,5 +1,6 @@
 import { create } from "zustand";
 import { chapterById, isChapterReady, transitionSeconds, type ChapterId } from "@/config/chapters";
+import { skillsPreview } from "@/config/skills";
 
 export type Quality = "high" | "medium" | "low";
 
@@ -148,8 +149,10 @@ export const useExperience = create<ExperienceState>((set) => ({
     introSkipped: false,
     queued: null,
     held: null,
-    goTo: (id, instant = false) =>
+    goTo: (id, now = false) =>
         set((s) => {
+            // Skills has no transitions yet: in its review preview (?skillsPreview=1) going to it or leaving it is a plain cut.
+            const instant = now || ((id === "skills" || s.to === "skills") && skillsPreview());
             const running = s.from !== s.to;
             // Phase 4C perf: a new request replaces one that is waiting for its preparation (the last one wins).
             const held = s.held !== null && s.held !== id ? { held: null } : {};
