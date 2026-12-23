@@ -35,8 +35,10 @@ interface ExperienceState {
     totalBytes: number;
     /** An optional Arrival layer (stars and effects, floating rocks) could not load; the rest of the scene is shown. */
     optionalFailed: boolean;
-    /** The visitor's sound choice (ENTER, ENTER WITHOUT SOUND, the sound control). Phase 3C: audio/soundtrack.ts plays it. */
+    /** The visitor's sound choice (ENTER, ENTER WITHOUT SOUND, the sound control; restored on a return visit). audio/soundtrack.ts plays it. */
     soundOn: boolean;
+    /** Sound is on, and the browser is waiting for a first press or key before it lets the audio run. */
+    soundWaiting: boolean;
     /** Phase 3C: false when this browser cannot play the soundtrack (no Web Audio, a missing or undecodable file). The visit is silent. */
     audioAvailable: boolean;
     /**
@@ -89,15 +91,18 @@ export const transition = {
  * Phase 4C perf: chapters whose transitions wait until their world has been prepared ahead of time (About: every shader program compiled
  * and its geometry built, three/scenes/about/prepare). Registered by the director while such a chapter can be reached; released by the
  * preparation when it is done (or fails, or the 3D view goes away). A request made meanwhile is held (`held`) and then starts normally.
+ * A chapter may wait for more than one thing: Contact also waits for an open project to be left (state/projects.ts).
  */
-const startHolds = new Set<ChapterId>();
+const startHolds = new Map<ChapterId, Set<string>>();
 
-export function holdChapterStart(id: ChapterId) {
-    startHolds.add(id);
+export function holdChapterStart(id: ChapterId, why = "preparation") {
+    startHolds.set(id, (startHolds.get(id) ?? new Set()).add(why));
 }
 
-export function releaseChapterStart(id: ChapterId) {
-    if (!startHolds.delete(id)) return;
+export function releaseChapterStart(id: ChapterId, why = "preparation") {
+    const reasons = startHolds.get(id);
+    if (!reasons?.delete(why) || reasons.size) return;
+    startHolds.delete(id);
     const { held, goTo } = useExperience.getState();
     if (held !== id) return;
     useExperience.setState({ held: null });
@@ -143,6 +148,7 @@ export const useExperience = create<ExperienceState>((set) => ({
     totalBytes: 0,
     optionalFailed: false,
     soundOn: false,
+    soundWaiting: false,
     audioAvailable: true,
     clockHold: true,
     introSkipped: false,
