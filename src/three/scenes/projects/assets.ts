@@ -30,7 +30,7 @@ interface Kind {
     scale?: number;
 }
 
-async function picture(url: string, kind: Kind = {}): Promise<THREE.Texture> {
+export async function picture(url: string, kind: Kind = {}): Promise<THREE.Texture> {
     const image = await bitmap(url, kind.scale ?? 1);
     const t = new THREE.Texture(image);
     t.flipY = false; // the first row is the top, everywhere in this chapter
