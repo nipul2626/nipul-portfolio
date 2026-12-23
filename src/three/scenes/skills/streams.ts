@@ -59,7 +59,7 @@ void main() {
     fragmentShader: /* glsl */ `
 precision highp float;
 uniform sampler2D uWeave;
-uniform float uTime, uIn;
+uniform float uTime, uIn, uDrain;   // uDrain: leaving for Projects, how much of them has run in (0 at rest)
 varying vec2 vAt; varying vec3 vLook; varying float vId;
 ${FIRE_GLSL}
 void main() {
@@ -84,7 +84,7 @@ void main() {
   float gust = smoothstep(0.28, 0.72, slow.z) * 0.85 + 0.15;
   float light = 1.12 * core * strands * gust * (0.5 + 1.5 * core * vLook.z) + veil * strands * 0.24 + veil * 0.022 + fine.w * core * 2.2;
   float cool = clamp(1.0 - core * 1.3 + (fine2.z - 0.5) * 1.2, 0.0, 1.0);
-  gl_FragColor = vec4(fireLight(light * ends * vLook.y * 0.92, cool) * poured, 0.0);
+  gl_FragColor = vec4(fireLight(light * ends * vLook.y * 0.92, cool) * poured * (uDrain > 0.0 ? smoothstep(uDrain * 1.3 - 0.3, uDrain * 1.3, t) : 1.0), 0.0);
 }`,
     ...added,
 };
