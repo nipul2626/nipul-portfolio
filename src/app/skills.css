@@ -1,0 +1,252 @@
+/*
+ * Skills: the chapter's words and controls. Sizes are in --s, one design px (1376 x 768) in the current composition, set by
+ * ui/skills/SkillsInterface.tsx together with the hole's centre (--hx, --hy). The compositions (data-mode) are wide, split and stacked;
+ * which one a window gets is decided in one place, three/scenes/skills/layout.ts.
+ * The interface stays hidden until the world lets it in (data-entered), then each part arrives in its own time.
+ */
+.hud-layer > .skills { position: fixed; inset: 0; pointer-events: none; }
+.skills {
+  --ember: #ff8a2a;
+  --gold: #ffb65c;
+  --ink: #f7f3ee;
+  --ink-soft: rgb(247 243 238 / 0.86);
+  --ox: calc(50vw - 688 * var(--s));
+  --oy: calc(50svh - 384 * var(--s));
+}
+.skills p, .skills h1, .skills h2, .skills h3, .skills ul { margin: 0; padding: 0; }
+.skills-column { display: contents; }
+
+@keyframes skills-rise { from { opacity: 0; transform: translateY(calc(12 * var(--s))); } }
+@keyframes skills-fade { from { opacity: 0; } }
+@keyframes skills-draw { from { transform: scaleX(0); } }
+.skills:not([data-entered]) :is(.skills-intro, .skills-views, .skills-panel, .skills-next) { visibility: hidden; }
+.skills[data-entered] .skills-index { animation: skills-fade 1.4s ease-out both; }
+.skills[data-entered] .skills-index i { animation: skills-draw 1.8s 0.2s cubic-bezier(0.2, 0.7, 0.2, 1) both; transform-origin: left; }
+.skills[data-entered] .skills-intro h1 { animation: skills-rise 1.6s 0.25s cubic-bezier(0.2, 0.7, 0.2, 1) both; }
+.skills[data-entered] .skills-lede { animation: skills-rise 1.6s 0.6s cubic-bezier(0.2, 0.7, 0.2, 1) both; }
+.skills[data-entered] .skills-views { animation: skills-rise 1.6s 2.4s cubic-bezier(0.2, 0.7, 0.2, 1) both; }
+.skills[data-entered] .skills-panel { animation: skills-rise 1.7s 1.7s cubic-bezier(0.2, 0.7, 0.2, 1) both; }
+.skills[data-entered] .skills-next { animation: skills-fade 1.8s 3.6s ease-out both; }
+
+/* ---------- 03 / SKILLS ---------- */
+.skills-intro { position: absolute; left: calc(var(--ox) + 67 * var(--s)); top: calc(var(--oy) + 181 * var(--s)); width: calc(240 * var(--s)); }
+.skills-index {
+  display: flex; align-items: center; gap: calc(14 * var(--s));
+  font-weight: 700; font-size: max(13px, calc(19 * var(--s))); line-height: 1; letter-spacing: 0.06em; color: var(--ember);
+}
+.skills-index i { flex: none; width: calc(122 * var(--s)); height: 1px; background: linear-gradient(90deg, rgb(255 214 170 / 0.9), rgb(255 138 42 / 0)); }
+.skills-intro h1 {
+  margin: calc(12 * var(--s)) 0 0 calc(-3 * var(--s));
+  font-family: var(--font-display); font-weight: 800; font-stretch: 108%; text-transform: uppercase; white-space: nowrap;
+  font-size: calc(61 * var(--s)); line-height: calc(58 * var(--s)); letter-spacing: 0.005em; color: #fff;
+  text-shadow: 0 0 calc(22 * var(--s)) rgb(255 226 200 / 0.18);
+}
+.skills-lede {
+  margin-top: calc(14 * var(--s)) !important; width: calc(226 * var(--s));
+  font-weight: 500; font-size: max(12px, calc(14 * var(--s))); line-height: 1.62; letter-spacing: 0.015em; color: var(--ink-soft);
+  text-shadow: 0 1px 10px rgb(3 1 6 / 0.8);
+}
+
+/* ---------- Explore by field ---------- */
+.skills-views { position: absolute; left: calc(var(--ox) + 67 * var(--s)); top: calc(var(--oy) + 402 * var(--s)); pointer-events: auto; }
+.skills-views > p {
+  font-weight: 600; font-size: max(9px, calc(9.2 * var(--s))); line-height: 1; letter-spacing: 0.2em; text-transform: uppercase; color: rgb(247 243 238 / 0.55);
+  margin-bottom: calc(9 * var(--s));
+}
+.skills-views > div { display: flex; flex-direction: column; align-items: flex-start; }
+.skills-views button {
+  position: relative; padding: calc(4.6 * var(--s)) calc(6 * var(--s)) calc(4.6 * var(--s)) 0;
+  font-weight: 600; font-size: max(10px, calc(10.8 * var(--s))); line-height: 1.2; letter-spacing: 0.1em; text-transform: uppercase; white-space: nowrap; text-align: left;
+  color: rgb(247 243 238 / 0.66); transition: color 0.5s ease-out, transform 0.6s cubic-bezier(0.2, 0.7, 0.2, 1);
+}
+.skills-views button::before {
+  content: ""; position: absolute; left: calc(-16 * var(--s)); top: 50%; width: calc(9 * var(--s)); height: 1.5px;
+  background: var(--ember); box-shadow: 0 0 8px rgb(255 138 42 / 0.9);
+  opacity: 0; transform: scaleX(0); transform-origin: left; transition: opacity 0.5s ease-out, transform 0.6s cubic-bezier(0.2, 0.7, 0.2, 1);
+}
+.skills-views button:hover { color: var(--ink); }
+.skills-views button[aria-pressed="true"] { color: var(--gold); }
+.skills-views button[aria-pressed="true"]::before { opacity: 1; transform: none; }
+.skills-views button:focus-visible { outline-offset: 1px; }
+
+/* ---------- Select a technology ---------- */
+.skills-panel {
+  position: absolute; left: calc(var(--ox) + 1096 * var(--s)); top: calc(var(--oy) + 196 * var(--s));
+  width: calc(238 * var(--s)); padding: calc(1 * var(--s)) calc(8 * var(--s)) calc(22 * var(--s)) calc(20 * var(--s));
+  pointer-events: auto;
+}
+/* The corner brackets, with a hairline down the left side, as in the reference. */
+.skills-corner { position: absolute; width: calc(12 * var(--s)); height: calc(12 * var(--s)); border: 0 solid rgb(255 236 220 / 0.72); pointer-events: none; }
+.skills-corner:nth-of-type(1) { left: 0; top: 0; border-left-width: 1.5px; border-top-width: 1.5px; }
+.skills-corner:nth-of-type(2) { right: 0; top: 0; border-right-width: 1.5px; border-top-width: 1.5px; }
+.skills-corner:nth-of-type(3) { left: 0; bottom: 0; border-left-width: 1.5px; border-bottom-width: 1.5px; }
+.skills-corner:nth-of-type(4) { right: 0; bottom: 0; border-right-width: 1.5px; border-bottom-width: 1.5px; }
+.skills-panel::before {
+  content: ""; position: absolute; left: 0; top: calc(20 * var(--s)); bottom: calc(20 * var(--s)); width: 1px;
+  background: linear-gradient(180deg, rgb(255 236 220 / 0.05), rgb(255 190 130 / 0.38) 30%, rgb(255 190 130 / 0.3) 70%, rgb(255 236 220 / 0.05));
+}
+.skills-panel-title {
+  padding-right: calc(12 * var(--s)) !important; text-align: center;
+  font-weight: 600; font-size: max(10px, calc(10.6 * var(--s))); line-height: calc(14 * var(--s)); letter-spacing: 0.15em; text-transform: uppercase; color: rgb(247 243 238 / 0.9); white-space: nowrap;
+}
+.skills-panel-body { position: relative; display: grid; align-content: start; margin-top: calc(20 * var(--s)); min-height: calc(330 * var(--s)); }
+
+.skills-info { grid-area: 1 / 1; min-width: 0; }
+.skills-info > * { animation: skills-line 0.95s calc(0.24s + var(--i) * 0.085s) cubic-bezier(0.2, 0.7, 0.2, 1) both; }
+.skills-info[data-leaving] > * { animation: skills-sink 0.42s calc(var(--i) * 0.02s) ease-in both; }
+@keyframes skills-line { from { opacity: 0; transform: translateY(calc(9 * var(--s))); } }
+@keyframes skills-sink { to { opacity: 0; transform: translateY(calc(-5 * var(--s))); } }
+
+.skills-info-name { display: flex; align-items: center; gap: calc(14 * var(--s)); min-height: calc(42 * var(--s)); }
+.skills-info-name svg { flex: none; width: calc(38 * var(--s)); height: calc(38 * var(--s)); color: var(--gold); filter: drop-shadow(0 0 calc(7 * var(--s)) rgb(255 138 42 / 0.6)); overflow: visible; }
+.skills-info-name h2 {
+  font-family: var(--font-display); font-weight: 800; font-stretch: 92%; font-size: calc(20.5 * var(--s)); line-height: 1.08; letter-spacing: 0.005em; text-transform: uppercase; color: #fff;
+  overflow-wrap: anywhere;
+}
+.skills-info-name h2[data-long] { font-size: calc(17.5 * var(--s)); }
+.skills-info-category { margin-top: calc(11 * var(--s)) !important; font-weight: 600; font-size: max(9.5px, calc(9.6 * var(--s))); line-height: 1.2; letter-spacing: 0.17em; text-transform: uppercase; color: rgb(236 140 214); }
+.skills-info-text { margin-top: calc(9 * var(--s)) !important; font-weight: 500; font-size: max(12px, calc(13.6 * var(--s))); line-height: 1.5; letter-spacing: 0.01em; color: rgb(247 243 238 / 0.94); }
+.skills-info-rule { display: block; height: 1px; margin: calc(16 * var(--s)) 0 calc(17 * var(--s)); background: linear-gradient(90deg, rgb(255 200 150 / 0.55), rgb(255 200 150 / 0.12)); transform-origin: left; }
+.skills-info h3 { font-family: var(--font-ui); font-weight: 700; font-size: max(10px, calc(11 * var(--s))); line-height: 1.2; letter-spacing: 0.13em; text-transform: uppercase; color: var(--ember); }
+.skills-info ul { list-style: none; margin-top: calc(11 * var(--s)); display: grid; gap: calc(8.5 * var(--s)); }
+.skills-info li { position: relative; padding-left: calc(20 * var(--s)); font-weight: 500; font-size: max(12px, calc(13 * var(--s))); line-height: 1.38; color: rgb(247 243 238 / 0.94); }
+.skills-info li::before {
+  content: ""; position: absolute; left: calc(2 * var(--s)); top: 0.42em; width: max(5px, calc(6.5 * var(--s))); height: max(5px, calc(6.5 * var(--s)));
+  background: var(--gold); box-shadow: 0 0 8px rgb(255 138 42 / 0.7);
+}
+.skills-info-projects { margin-top: calc(18 * var(--s)); }
+.skills-info-projects h3 { margin-bottom: calc(8 * var(--s)); color: rgb(247 243 238 / 0.6); font-size: max(9.5px, calc(9.8 * var(--s))); }
+.skills-info-projects p { display: grid; gap: 1px; }
+.skills-info-projects p + p { margin-top: calc(7 * var(--s)); }
+.skills-info-projects b { font-weight: 700; font-size: max(12px, calc(12.6 * var(--s))); line-height: 1.3; color: #fff; }
+.skills-info-projects span { font-weight: 500; font-size: max(11px, calc(11 * var(--s))); line-height: 1.38; color: rgb(247 243 238 / 0.72); }
+
+/* ---------- The bodies' press areas and names ---------- */
+.skills-field { position: absolute; inset: 0; }
+.skill { position: absolute; left: 0; top: 0; width: 0; height: 0; pointer-events: none; }
+.skill[data-shown] { pointer-events: auto; }
+/* The area to press: the body, and never less than a fingertip of it on the outer orbits. */
+.skill::before { content: ""; position: absolute; --d: max(24px, calc(30 * var(--s))); left: calc(var(--d) / -2); top: calc(var(--d) / -2); width: var(--d); height: var(--d); border-radius: 50%; cursor: pointer; }
+.skill[data-main]::before { --d: calc(96 * var(--s)); }
+.skill:focus-visible { outline: none; }
+.skill:focus-visible::before { outline: 2px solid var(--ember); outline-offset: 3px; }
+.skill-name {
+  position: absolute; left: 0; top: calc(17 * var(--s)); width: max-content; transform: translate(-50%, 3px); opacity: 0;
+  display: grid; justify-items: center; pointer-events: none; white-space: nowrap; text-transform: uppercase;
+  font-family: var(--font-display); font-weight: 700; font-stretch: 96%; font-size: max(10px, calc(10.6 * var(--s))); line-height: 1.16; letter-spacing: 0.035em; color: #fff;
+  text-shadow: 0 0 5px rgb(6 1 12), 0 0 10px rgb(6 1 12 / 0.95), 0 1px 3px rgb(6 1 12);
+  transition: opacity 0.45s ease-out, transform 0.6s cubic-bezier(0.2, 0.7, 0.2, 1), color 0.5s ease-out;
+}
+/* On an outer orbit the name shows while the body is touched. */
+.skill:not([data-main]):is(:hover, :focus-visible) .skill-name { opacity: 1; transform: translate(-50%, 0); }
+.skill:not([data-main]):is(:hover, :focus-visible) { z-index: 3; }
+/* On the main orbit it is always there, set inside the body. */
+.skill[data-main][data-shown] .skill-name { opacity: 0.93; transform: translate(-50%, 0); transition-delay: 0.15s; }
+.skill[data-main] .skill-name { top: calc(8.5 * var(--s)); }
+.skill[data-main][data-size="m"] .skill-name { font-stretch: 84%; font-size: max(9.6px, calc(10 * var(--s))); letter-spacing: 0.02em; }
+.skill[data-main][data-size="s"] .skill-name { font-stretch: 72%; font-size: max(9.4px, calc(9.4 * var(--s))); letter-spacing: 0.015em; }
+.skill[data-main]:is(:hover, :focus-visible) .skill-name, .skill[data-main][data-shown][aria-pressed="true"] .skill-name { opacity: 1; }
+.skill[data-main][aria-pressed="true"] .skill-name { color: #fff3e2; }
+
+/* Small bodies (phones): the name stands under the body, where it has the size to be read. */
+.skills:not([data-named]) .skill[data-main] .skill-name { top: calc(56 * var(--s)); font-size: clamp(10px, 2.75vmin, 14px) !important; font-stretch: 84%; letter-spacing: 0.02em; line-height: 1.1; }
+.skills:not([data-named]) .skill[data-main]::before { --d: max(46px, calc(108 * var(--s))); }
+
+/* The chosen body's corner marks. */
+.skill-marks { position: absolute; --m: calc(59 * var(--s)); left: calc(var(--m) * -1); top: calc(var(--m) * -1); width: calc(var(--m) * 2); height: calc(var(--m) * 2); pointer-events: none; opacity: 0; transform: scale(1.22); transition: opacity 0.6s ease-out, transform 1s cubic-bezier(0.2, 0.7, 0.2, 1); }
+.skill[data-main][data-shown][aria-pressed="true"] .skill-marks { opacity: 0.85; transform: none; transition-delay: 0.1s; }
+.skill-marks i { position: absolute; width: calc(10 * var(--s)); height: calc(10 * var(--s)); border: 0 solid rgb(255 226 200 / 0.9); }
+.skill-marks i:nth-child(1) { left: 0; top: 0; border-left-width: 1.5px; border-top-width: 1.5px; }
+.skill-marks i:nth-child(2) { right: 0; top: 0; border-right-width: 1.5px; border-top-width: 1.5px; }
+.skill-marks i:nth-child(3) { left: 0; bottom: 0; border-left-width: 1.5px; border-bottom-width: 1.5px; }
+.skill-marks i:nth-child(4) { right: 0; bottom: 0; border-right-width: 1.5px; border-bottom-width: 1.5px; }
+
+.skill-label { position: absolute; left: 0; top: 0; height: 0; pointer-events: none; cursor: pointer; }
+.skill-label::before { content: ""; position: absolute; left: -50%; width: 100%; top: calc(-10 * var(--s)); height: calc(20 * var(--s)); }
+
+/* ---------- Scroll to projects ---------- */
+.skills-next {
+  position: absolute; left: var(--hx); top: calc(var(--oy) + 718 * var(--s)); transform: translateX(-50%);
+  display: grid; justify-items: center; gap: calc(6 * var(--s)); min-width: 160px; pointer-events: auto;
+}
+.skills-next span { font-weight: 500; font-size: max(8.5px, calc(9.4 * var(--s))); line-height: 1.4; letter-spacing: 0.24em; text-transform: uppercase; color: rgb(247 243 238 / 0.76); transition: color 0.4s; }
+.skills-next i { width: 1px; height: calc(24 * var(--s)); background: linear-gradient(rgb(255 200 140), rgb(255 138 42 / 0.25)); transform-origin: top; animation: scroll-line 3.4s ease-in-out infinite; }
+.skills-next:hover span { color: rgb(255 214 160); }
+
+/* ---------- Split: tablets on their side, sideways phones ---------- */
+.skills[data-mode="split"] { --t: clamp(0.8px, calc(100svh / 800), 1.1px); }
+.skills[data-mode="split"] .skills-column {
+  position: absolute; right: 0; top: 64px; bottom: 0; width: var(--column); padding: 8px 26px 26px 6px;
+  display: flex; flex-direction: column; pointer-events: auto; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: none;
+}
+.skills[data-mode="split"] :is(.skills-intro, .skills-views, .skills-panel) { --s: var(--t); position: relative; left: auto; top: auto; width: auto; flex: none; }
+.skills[data-mode="split"] .skills-intro h1 { font-size: calc(50 * var(--s)); line-height: 1; }
+.skills[data-mode="split"] .skills-lede { width: auto; max-width: 34ch; margin-top: calc(8 * var(--s)) !important; }
+.skills[data-mode="split"] .skills-views { margin-top: calc(18 * var(--s)); }
+.skills[data-mode="split"] .skills-views > p { display: none; }
+.skills[data-mode="split"] .skills-views > div { flex-flow: row wrap; gap: 0 calc(16 * var(--s)); }
+.skills[data-mode="split"] .skills-views button { padding: 7px 0; font-size: max(10px, calc(10.6 * var(--s))); }
+.skills[data-mode="split"] .skills-views button::before { left: 0; top: auto; bottom: 3px; width: 100%; }
+.skills[data-mode="split"] .skills-panel { margin-top: calc(18 * var(--s)); padding-right: calc(18 * var(--s)); }
+.skills[data-mode="split"] .skills-panel-body { min-height: calc(300 * var(--s)); margin-top: calc(14 * var(--s)); }
+.skills[data-mode="split"] .skills-next { top: auto; bottom: 8px; }
+.skills[data-mode="split"] .skills-next i { height: 12px; }
+@media (max-height: 520px) { .skills[data-mode="split"] .skills-next { display: none; } }
+
+/* ---------- Stacked: portrait screens ---------- */
+.skills[data-mode="stacked"] { --t: clamp(1px, calc(100vw / 390), 1.35px); --gut: max(20px, 5vw); }
+.skills[data-mode="stacked"] :is(.skills-intro, .skills-views, .skills-panel) { --s: var(--t); }
+.skills[data-mode="stacked"] .skills-intro { left: var(--gut); top: 70px; width: auto; right: var(--gut); }
+.skills[data-mode="stacked"] .skills-index { font-size: calc(12.5 * var(--s)); }
+.skills[data-mode="stacked"] .skills-index i { width: calc(64 * var(--s)); }
+.skills[data-mode="stacked"] .skills-intro h1 { margin-top: 5px; font-size: calc(36 * var(--s)); line-height: 1; }
+/* The sentence stands beside the heading, so the hole keeps its room. */
+.skills[data-mode="stacked"] .skills-lede { position: absolute; right: 0; top: 0; margin: 0 !important; width: calc(178 * var(--s)); font-size: calc(11.5 * var(--s)); line-height: 1.5; }
+.skills[data-mode="stacked"] .skills-views { left: 0; right: 0; top: var(--below); }
+.skills[data-mode="stacked"] .skills-views > p { display: none; }
+.skills[data-mode="stacked"] .skills-views > div {
+  flex-direction: row; gap: calc(20 * var(--s)); padding: 0 var(--gut); overflow-x: auto; scrollbar-width: none; overscroll-behavior-x: contain;
+  -webkit-mask-image: linear-gradient(90deg, transparent, #000 24px, #000 calc(100% - 40px), transparent); mask-image: linear-gradient(90deg, transparent, #000 24px, #000 calc(100% - 40px), transparent);
+}
+.skills[data-mode="stacked"] .skills-views button { flex: none; padding: 13px 0; font-size: calc(11.5 * var(--s)); }
+.skills[data-mode="stacked"] .skills-views button::before { left: 0; top: auto; bottom: 7px; width: 100%; }
+.skills[data-mode="stacked"] .skills-panel {
+  left: var(--gut); right: var(--gut); top: calc(var(--below) + 52px); bottom: 66px; width: auto; max-width: 620px; margin: 0 auto;
+  display: flex; flex-direction: column; padding: 0 calc(12 * var(--s)) 6px calc(16 * var(--s));
+}
+.skills[data-mode="stacked"] .skills-panel-title { flex: none; font-size: calc(9.5 * var(--s)); }
+.skills[data-mode="stacked"] .skills-panel-body {
+  flex: 1; min-height: 0; margin-top: calc(8 * var(--s)); overflow-y: auto; overscroll-behavior: contain; scrollbar-width: none; padding-bottom: 18px;
+  -webkit-mask-image: linear-gradient(180deg, #000 calc(100% - 26px), transparent); mask-image: linear-gradient(180deg, #000 calc(100% - 26px), transparent);
+}
+.skills[data-mode="stacked"] .skills-info-name { min-height: calc(34 * var(--s)); }
+.skills[data-mode="stacked"] .skills-info-name svg { width: calc(30 * var(--s)); height: calc(30 * var(--s)); }
+.skills[data-mode="stacked"] .skills-info-category { margin-top: calc(6 * var(--s)) !important; }
+.skills[data-mode="stacked"] .skills-info-text { margin-top: calc(6 * var(--s)) !important; }
+.skills[data-mode="stacked"] .skills-info-rule { margin: calc(10 * var(--s)) 0 calc(11 * var(--s)); }
+.skills[data-mode="stacked"] .skills-next { display: none; }
+.skills[data-mode="stacked"] .skill:not([data-main]) { pointer-events: none; }
+/* The corner marks would cross the name under the body: here the light, the wave and the beam say which one is chosen. */
+.skills:not([data-named]) .skill-marks { display: none; }
+@media (min-width: 640px) {
+  .skills[data-mode="stacked"] .skills-lede { width: calc(230 * var(--s)); }
+  /* Upright tablets: what it is on the left, how it was used on the right. */
+  .skills[data-mode="stacked"] .skills-panel { max-width: none; top: calc(var(--below) + 74px); }
+  .skills[data-mode="stacked"] .skills-panel-title { text-align: left; }
+  .skills[data-mode="stacked"] .skills-info { display: grid; grid-template-columns: 1fr 1fr; grid-template-rows: auto auto auto 1fr; column-gap: calc(34 * var(--s)); }
+  .skills[data-mode="stacked"] .skills-info > * { grid-column: 1; }
+  .skills[data-mode="stacked"] .skills-info-rule { display: none; }
+  .skills[data-mode="stacked"] .skills-info-uses { grid-column: 2; grid-row: 1 / 5; }
+  .skills[data-mode="stacked"] .skills-info-projects { grid-column: 1; grid-row: 4; }
+}
+/* Short phones: the panel keeps its words and gives up its title. */
+@media (max-height: 719px) {
+  .skills[data-mode="stacked"] .skills-panel { bottom: 56px; }
+  .skills[data-mode="stacked"] .skills-panel-title { display: none; }
+}
+@media (max-width: 379px) {
+  .skills[data-mode="stacked"] .skills-intro h1 { font-size: 32px; }
+  .skills[data-mode="stacked"] .skills-lede { width: 156px; font-size: 10.5px; }
+}
+
+/* Reduced motion (globals.css already stops every animation and transition): everything is simply there. */
