@@ -18,8 +18,9 @@ import { TopNav } from "@/ui/TopNav";
 
 // WebGL is browser-only. This is the single Canvas for all five chapters.
 const Stage = dynamic(() => import("@/three/Stage"), { ssr: false });
-// Skills: its interface loads with the chapter, so it adds nothing to the page while the chapter is not open.
+// Skills, Projects: the interface loads with the chapter, so it adds nothing to the page while the chapter is not open.
 const SkillsInterface = dynamic(() => import("@/ui/skills/SkillsInterface").then((m) => m.SkillsInterface), { ssr: false });
+const ProjectsInterface = dynamic(() => import("@/ui/projects/ProjectsInterface").then((m) => m.ProjectsInterface), { ssr: false });
 
 export function Experience({ hasResume }: { hasResume: boolean }) {
     useEnvironment();
@@ -31,6 +32,7 @@ export function Experience({ hasResume }: { hasResume: boolean }) {
     const showHero = chapter === "arrival" || leaving === "arrival";
     const showAbout = chapter === "about" || leaving === "about";
     const showSkills = chapter === "skills" || leaving === "skills";
+    const showProjects = chapter === "projects" || leaving === "projects";
     useEffect(() => {
         if (leaving !== "arrival") return;
         const nodes = document.querySelectorAll<HTMLElement>(".hud-layer > .hero, .hud-layer > .scroll-hint");
@@ -59,9 +61,10 @@ export function Experience({ hasResume }: { hasResume: boolean }) {
             <TopNav hasResume={hasResume} />
             <main className="hud-layer">
                 {/* Each finished chapter adds its own interface here. */}
-                {showHero ? <ArrivalHero hasResume={hasResume} /> : !showAbout && !showSkills && <h1 className="sr-only">Nipul Rathod portfolio</h1>}
+                {showHero ? <ArrivalHero hasResume={hasResume} /> : !showAbout && !showSkills && !showProjects && <h1 className="sr-only">Nipul Rathod portfolio</h1>}
                 {showAbout && <AboutPanel leaving={leaving === "about"} />}
                 {showSkills && <SkillsInterface leaving={leaving === "skills"} />}
+                {showProjects && <ProjectsInterface leaving={leaving === "projects"} />}
                 <p className="sr-only" aria-live="polite">{chapterById[chapter].label}</p>
             </main>
             <SoundToggle />
