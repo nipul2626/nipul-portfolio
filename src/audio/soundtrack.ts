@@ -16,6 +16,9 @@
  *  - Skip: the opening cue fades over 0.8 s from the next beat, the release cue starts on that beat, the bed enters on the first bar after
  *    the release. Nothing of the skipped cue is left playing.
  *  - Hidden tab: the context is suspended with the opening's picture, and both resume together.
+ *  - The visitor's choice is remembered (localStorage) and is what `soundOn` shows; whether the browser lets audio play at this moment is
+ *    a different thing and never changes it. A return visit restores the choice (`restoreSound`). Where the browser waits for a user
+ *    action first, sound stays on and the music comes in, in step, with the visitor's first press or key (`waitForGesture`).
  *  - Anything that fails (no Web Audio, a missing or undecodable file, a context the browser will not start) leaves the visit silent and
  *    working. Audio is never essential: it never holds the boot, ENTER, or the picture for longer than a short grace period.
  *
@@ -228,7 +231,7 @@ export function unlock(): boolean {
     }
 }
 
-/** Runs `then` once the context is running; if the browser has not started it within `graceSeconds`, sound is switched off instead. */
+/** Runs `then` once the context is running; if the browser has not started it within `graceSeconds`, it waits for the visitor's next action. */
 function whenRunning(then: () => void, graceSeconds: number) {
     if (!ctx) return;
     if (ctx.state === "running") {
@@ -246,12 +249,13 @@ function onStateChange() {
     if (!ctx) return;
     if (ctx.state === "running") {
         window.clearTimeout(giveUpTimer);
+        stopWaiting();
         afterStart.splice(0).forEach((run) => run());
         return;
     }
     if (ctx.state === "closed" || suspendedBy || document.hidden) return;
     // The browser or the system stopped the audio (another app took the output, a call, an autoplay rule). The picture goes on by itself
-    // (openingClock), and the music is resynchronised if the context comes back by itself; if it does not, sound turns off.
+    // (openingClock), and the music is resynchronised if the context comes back by itself; if it does not, the visitor's next action asks again.
     void ctx.resume().catch(() => undefined);
     window.clearTimeout(giveUpTimer);
     giveUpTimer = window.setTimeout(() => {
@@ -283,15 +287,66 @@ function onVisibility() {
     }, S.resumeGraceSeconds * 1000);
 }
 
-/** The browser would not start or resume audio: show SOUND OFF (the next press of the control tries again, inside that press). */
+/**
+ * The browser would not start or resume audio by itself. The visitor's choice stands (the control still says SOUND ON, the preference is
+ * not touched): the visit goes on silently, and the music comes in with the next action the browser accepts.
+ */
 function soundBlocked() {
     afterStart.length = 0;
-    if (useExperience.getState().soundOn) useExperience.getState().setSound(false);
     if (ctx && master) {
         master.gain.cancelScheduledValues(0);
         master.gain.value = 0;
         masterRamp = { v0: 0, t0: 0, v1: 0, t1: 0 };
     }
+    if (wanted()) waitForGesture();
+}
+
+/** Sound is on, and the browser is waiting for a user action before it lets the audio run. */
+let waiting = false;
+/** The events that count as a user action for audio (a wheel or a mouse move does not). */
+const GESTURES = ["pointerdown", "pointerup", "keydown", "touchend", "click"] as const;
+
+function waitForGesture() {
+    if (!ctx || ctx.state === "running") return;
+    if (!waiting) {
+        waiting = true;
+        for (const type of GESTURES) window.addEventListener(type, onGesture, { capture: true, passive: true });
+        useExperience.setState({ soundWaiting: true });
+    }
+    // Whatever starts the context (a gesture, or the browser changing its mind), the right music then comes in where the visitor is.
+    if (!afterStart.includes(joinNow)) afterStart.push(joinNow);
+}
+
+/** (applySoundOn keeps what is already playing and in step, so this never starts anything twice.) */
+function joinNow() {
+    applySoundOn(performance.now());
+}
+
+function stopWaiting() {
+    if (!waiting) return;
+    waiting = false;
+    for (const type of GESTURES) window.removeEventListener(type, onGesture, { capture: true });
+    useExperience.setState({ soundWaiting: false });
+}
+
+function onGesture(event: Event) {
+    // A press on the sound control is that control's own business (it may be there to turn sound off).
+    if (event.target instanceof Element && event.target.closest(".sound")) return;
+    if (document.hidden || !wanted()) return;
+    unlock();
+}
+
+/**
+ * A return visit (the boot screen calls it as the page opens by itself): the visitor's saved choice, applied. True if sound is on.
+ * There has been no user action yet, so the audio may have to wait for one; the picture never waits. The preference is only read here.
+ */
+export function restoreSound(): boolean {
+    if (readSoundPreference() !== true || !unlock()) return false;
+    useExperience.getState().setSound(true);
+    // (Some browsers let a site the visitor often listens to start at once: then this is over before the page is shown.)
+    waitForGesture();
+    if (ctx?.state === "running") joinNow();
+    return true;
 }
 
 /**
@@ -302,6 +357,7 @@ function markUnavailable() {
     const state = useExperience.getState();
     if (state.audioAvailable || state.soundOn) useExperience.setState({ audioAvailable: false, soundOn: false });
     afterStart.length = 0;
+    stopWaiting();
     bedPlan = null;
     suspendIfSilent();
 }
@@ -403,7 +459,7 @@ interface Voice {
     out?: { t0: number; t1: number };
 }
 
-const voices: Record<CueId, Voice | null> = { opening: null, release: null, bed: null, transition: null, about: null, skillsScore: null, skills: null, projectsScore: null, projects: null };
+const voices: Record<CueId, Voice | null> = { opening: null, release: null, bed: null, transition: null, about: null, skillsScore: null, skills: null, projectsScore: null, projects: null, contactScore: null, contact: null };
 /** The context time at which the bed's loop position 0 is (or would be) playing, so a later start keeps its phase. */
 let bedPhase = Number.NaN;
 /** S7: the same for the chapters' themes, so coming back to a chapter goes on with its theme instead of starting it again. */
@@ -549,6 +605,7 @@ export function beginOpening(kind: IntroKind, sound: boolean) {
     origin = Number.NaN;
     clockAt = 0;
     bedPhase = Number.NaN;
+    bedPlan = null;
     if (!sound || !ctx || !wanted()) return;
     origin = ctx.currentTime + S.startLead;
     synced = true;
@@ -678,6 +735,7 @@ export function setSoundEnabled(on: boolean) {
     if (!on) {
         state.setSound(false);
         afterStart.length = 0;
+        stopWaiting();
         if (ctx) {
             rampMaster(0, ctx.currentTime, S.toggleFade);
             if (!opening().running) suspendWhenQuiet();
@@ -698,7 +756,7 @@ export function sceneCue(chapter: keyof typeof S.scenes): CueId {
     return S.scenes[chapter];
 }
 
-/** A transition that has its own score (config/soundtrack.ts `score`, `skillsScore`, `projectsScore`). */
+/** A transition that has its own score (config/soundtrack.ts `score`, `skillsScore`, `projectsScore`, `contactScore`). */
 interface ScoreProfile {
     from: ChapterId;
     to: ChapterId;
@@ -720,6 +778,7 @@ const SCORES: ScoreProfile[] = [
     { from: "arrival", to: "about", cue: "transition", before: "bed", theme: "about", outAt: 0, outFade: S.score.bedFade, settle: 0, ...pick(S.score) },
     { from: "about", to: "skills", cue: "skillsScore", before: "about", theme: "skills", outAt: S.skillsScore.outAt, outFade: S.skillsScore.outFade, settle: S.skillsScore.settle, ...pick(S.skillsScore) },
     { from: "skills", to: "projects", cue: "projectsScore", before: "skills", theme: "projects", outAt: S.projectsScore.outAt, outFade: S.projectsScore.outFade, settle: S.projectsScore.settle, ...pick(S.projectsScore) },
+    { from: "projects", to: "contact", cue: "contactScore", before: "projects", theme: "contact", outAt: S.contactScore.outAt, outFade: S.contactScore.outFade, settle: S.contactScore.settle, ...pick(S.contactScore) },
 ];
 function pick({ themeAt, themeFade, skipFade, themeSkipFade }: { themeAt: number; themeFade: number; skipFade: number; themeSkipFade: number }) {
     return { themeAt, themeFade, skipFade, themeSkipFade };
@@ -767,7 +826,7 @@ function scoreTransition(): ScoreProfile | null {
 }
 
 /** The chapters' themes and scores (everything but the opening's cues), except `keep`, end. */
-const CHAPTER_CUES: CueId[] = ["bed", "about", "skills", "projects", "transition", "skillsScore", "projectsScore"];
+const CHAPTER_CUES: CueId[] = ["bed", "about", "skills", "projects", "contact", "transition", "skillsScore", "projectsScore", "contactScore"];
 function stopThemes(keep: CueId | null, at: number, fade: number) {
     for (const cue of CHAPTER_CUES) if (cue !== keep) stopVoice(cue, at, fade);
 }
@@ -874,7 +933,7 @@ function skipScore() {
 }
 
 /**
- * The transition clock while a scored transition runs (Arrival to About, S6: About to Skills, Skills to Projects; state/experience.ts `transition.follow`; the director calls it every frame with its
+ * The transition clock while a scored transition runs (Arrival to About, S6: About to Skills, Skills to Projects, Projects to Contact; state/experience.ts `transition.follow`; the director calls it every frame with its
  * own capped step). With sound, it is the score's audio clock, as heard (output latency included): the picture waits for the score's
  * first sound (at most a short grace), and if the audio stalls (a hidden tab, the system taking the output) the picture holds with it,
  * then goes on by itself and the score is put back in step when the audio returns. Without sound, or during a skip, it is the frame clock.
@@ -958,7 +1017,7 @@ function chapterMusicOn(): boolean {
 
 /**
  * S7: Skills' score and theme are fetched and decoded once the visitor is in About (or on the way), well before they can be needed.
- * Projects' the same, one chapter further on.
+ * Projects' and Contact's the same, each one chapter further on.
  */
 function preloadNextMusic(chapter: ChapterId) {
     if (!useExperience.getState().audioAvailable || !audioCtor()) return;
@@ -969,6 +1028,10 @@ function preloadNextMusic(chapter: ChapterId) {
     if ((chapter === "skills" || chapter === "projects") && isChapterReady("projects")) {
         void load("projectsScore");
         void load("projects");
+    }
+    if ((chapter === "projects" || chapter === "contact") && isChapterReady("contact")) {
+        void load("contactScore");
+        void load("contact");
     }
 }
 
@@ -990,7 +1053,8 @@ function chapterTransitionStarts(from: ChapterId, to: ChapterId, reduced: boolea
         void load(profile.theme);
         return;
     }
-    if (!ctx || !wanted()) return;
+    // (Waiting for a user action, nothing is placed on a clock that stands still: the music joins when it runs.)
+    if (!ctx || !wanted() || waiting) return;
     const now = ctx.currentTime + S.scheduleLead;
     const theme = sceneCue(to);
     if (theme === sceneCue(from)) return;
@@ -1006,12 +1070,12 @@ function chapterTransitionStarts(from: ChapterId, to: ChapterId, reduced: boolea
 function chapterSettled(to: ChapterId) {
     transition.follow = null;
     chapterScore = null;
-    if (!ctx || !wanted() || opening().running) return;
+    if (!ctx || !wanted() || waiting || opening().running) return;
     const now = ctx.currentTime + S.scheduleLead;
     const theme = sceneCue(to);
     if (theme !== "bed") {
         // (Only if the score never played: otherwise the theme before it has gone already.)
-        for (const cue of ["bed", "about", "skills", "projects"] as const) if (cue !== theme && voices[cue]) stopVoice(cue, now, S.score.returnFade);
+        for (const cue of ["bed", "about", "skills", "projects", "contact"] as const) if (cue !== theme && voices[cue]) stopVoice(cue, now, S.score.returnFade);
         startTheme(theme, now, S.score.themeFade);
     } else if (!voices.bed && !bedPlan && Number.isFinite(origin)) startBed(now, S.score.returnFade);
 }
