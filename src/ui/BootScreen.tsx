@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { arrivalShown, beginDirect, preloadSoundtrack, readSoundPreference, saveSoundPreference, unlock } from "@/audio/soundtrack";
+import { arrivalShown, beginDirect, preloadSoundtrack, readSoundPreference, restoreSound, saveSoundPreference, unlock } from "@/audio/soundtrack";
 import { OPENING } from "@/config/opening";
 import { watchReadiness } from "@/state/loadProgress";
 import { useExperience, type Notice } from "@/state/experience";
@@ -71,7 +71,7 @@ export function BootScreen() {
         [],
     );
 
-    // Return visits (D1, F1): no ENTER step and no sound; the short reveal (or, with reduced motion, the cross-fade) starts as soon as
+    // Return visits (D1, F1): no ENTER step; the visitor's saved sound choice is restored (restoreSound), and the short reveal (or, with reduced motion, the cross-fade) starts as soon as
     // Arrival is ready. The kind is decided then, once the reduced-motion preference is known.
     const [seen, setSeen] = useState(false);
     useEffect(() => {
@@ -86,8 +86,11 @@ export function BootScreen() {
     }, [loadState]);
     useEffect(() => {
         if (!settled || loadState !== "ready" || intro !== "boot") return;
-        if (seen) startOpening(defaultKind(), false);
-        else (readSoundPreference() === false ? quietRef : enterRef).current?.focus({ preventScroll: true });
+        if (seen) {
+            // (The opening first: it starts a new musical grid, which the restored sound then joins.)
+            startOpening(defaultKind(), false, true);
+            restoreSound();
+        } else (readSoundPreference() === false ? quietRef : enterRef).current?.focus({ preventScroll: true });
     }, [settled, loadState, intro, seen]);
     const seenRef = useRef(false);
     seenRef.current = seen;
