@@ -4,12 +4,15 @@ import { CATEGORIES } from "@/config/skillsData";
 import type { Quality } from "@/state/experience";
 import { createWeaveTarget, WEAVE_MATERIAL } from "@/three/shared/singularity/accretion";
 import { lensTable, releaseLensTable, SHADOW_RS } from "@/three/shared/singularity/lensing";
+import { SKILLS_TO_PROJECTS as J } from "@/config/skillsToProjects";
 import { singularity } from "@/three/shared/singularity/singularity";
-import { iconAtlas, labelAtlas } from "./atlas";
-import { BODIES_MATERIAL, buildBodies, writeBodies } from "./bodies";
+import { iconAtlas, labelAtlas, labelShare } from "./atlas";
+import { BODIES_MATERIAL, buildBodies, writeBodies, writeGone } from "./bodies";
+import type { Departure } from "./departure";
 import { buildLabels, LABELS_MATERIAL, writeLabels } from "./labels";
 import type { SkillsLayout } from "./layout";
-import { orbits } from "./orbits";
+import { buildBodyGrains, Leaving, LEAVING_MATERIAL } from "./leaving";
+import { COUNT, orbits } from "./orbits";
 import { buildPoints, GUIDES, POINTS_MATERIAL } from "./points";
 import { buildRocks, placeRocks, ROCKS_MATERIAL } from "./rocks";
 import { DOWN_MATERIAL, FIELD_MATERIAL, FINISH_MATERIAL, MAIN_MATERIAL, UP_MATERIAL } from "./shaders";
@@ -48,6 +51,8 @@ export interface FrameState {
     calm: number;
     /** The words' places: centre and half size (CSS px), and how much the picture gives way there. */
     quiet: readonly { x: number; y: number; w: number; h: number; k: number }[];
+    /** Leaving for Projects (departure.ts); null at any other time. */
+    leaving: Departure | null;
 }
 
 const LEVELS = 5;
@@ -74,10 +79,13 @@ export class SkillsRig {
     private readonly rocks: THREE.InstancedBufferGeometry;
     private readonly geometries: THREE.BufferGeometry[];
     private readonly shared: U;
-    private readonly m: Record<"weave" | "field" | "main" | "down" | "up" | "finish" | "points" | "streams" | "lanes" | "bodies" | "labels" | "rocks", THREE.ShaderMaterial>;
+    private readonly m: Record<"weave" | "field" | "main" | "down" | "up" | "finish" | "points" | "streams" | "lanes" | "bodies" | "labels" | "rocks" | "leaving", THREE.ShaderMaterial>;
     private targets: { field: THREE.WebGLRenderTarget; main: THREE.WebGLRenderTarget; down: THREE.WebGLRenderTarget[]; up: THREE.WebGLRenderTarget[] } | null = null;
     private size = { w: 0, h: 0 };
     private rocksFor = "";
+    private readonly grains: THREE.Points;
+    private readonly wordGrains: THREE.Points;
+    private leaving: Leaving | null = null;
 
     constructor(readonly quality: Quality) {
         this.tri.setAttribute("position", new THREE.BufferAttribute(new Float32Array([-1, -1, 0, 3, -1, 0, -1, 3, 0]), 3));
@@ -105,6 +113,7 @@ export class SkillsRig {
             uGuideB: { value: GUIDES.map((g) => new THREE.Vector4(g[4], g[5], g[6], g[7])) },
             uGuideC: { value: GUIDES.map((g) => new THREE.Vector3(g[8], g[9], g[10])) },
             uGuideTurn: { value: new THREE.Vector3(1, 0, 1) },
+            uDrain: { value: 0 },
         };
         const S = this.shared;
         const make = (spec: THREE.ShaderMaterialParameters, uniforms: U, name: string) => {
@@ -119,7 +128,7 @@ export class SkillsRig {
             field: make(FIELD_MATERIAL, { uView: S.uView, uWeave: S.uWeave, uTime: S.uTime, uIn: S.uFieldIn, uShadowR: S.uShadowR }, "field"),
             main: make(
                 MAIN_MATERIAL,
-                { uView: S.uView, uShadowR: S.uShadowR, uRoll: S.uRoll, uLens: S.uLens, uWeave: S.uWeave, uInc: S.uInc, uTau: S.uTau, uDiscIn: S.uDiscIn, uRingIn: S.uRingIn, uRs: S.uRs, uField: { value: null }, uTime: S.uTime, uIn: S.uFieldIn },
+                { uView: S.uView, uShadowR: S.uShadowR, uRoll: S.uRoll, uLens: S.uLens, uWeave: S.uWeave, uInc: S.uInc, uTau: S.uTau, uDiscIn: S.uDiscIn, uRingIn: S.uRingIn, uRs: S.uRs, uField: { value: null }, uTime: S.uTime, uIn: S.uFieldIn, uFlare: { value: 0 } },
                 "main",
             ),
             down: make(DOWN_MATERIAL, { uSrc: { value: null }, uTexel: { value: new THREE.Vector2() }, uFirst: { value: 0 } }, "glow-down"),
@@ -134,22 +143,29 @@ export class SkillsRig {
                 {
                     uView: S.uView, uGuideA: S.uGuideA, uGuideB: S.uGuideB, uGuideC: S.uGuideC, uGuideTurn: S.uGuideTurn, uTime: S.uTime, uTau: S.uTau, uInc: S.uInc, uRoll: S.uRoll,
                     uShadowR: S.uShadowR, uPx: S.uPx, uDiscIn: S.uDiscIn, uRingIn: S.uRingIn, uDustIn: S.uDustIn, uFieldIn: S.uFieldIn,
-                    uOrbit: { value: new THREE.Vector4() }, uHover: { value: new THREE.Vector4(0, 0, 1, 0) }, uSelect: { value: new THREE.Vector4(1, 0, 1, 0) },
+                    uDrain: S.uDrain, uOrbit: { value: new THREE.Vector4() }, uHover: { value: new THREE.Vector4(0, 0, 1, 0) }, uSelect: { value: new THREE.Vector4(1, 0, 1, 0) },
                 },
                 "points",
             ),
-            streams: make(STREAMS_MATERIAL, { uView: S.uView, uGuideA: S.uGuideA, uGuideB: S.uGuideB, uGuideC: S.uGuideC, uGuideTurn: S.uGuideTurn, uWeave: S.uWeave, uTime: S.uTime, uIn: S.uFieldIn }, "streams"),
+            streams: make(STREAMS_MATERIAL, { uView: S.uView, uGuideA: S.uGuideA, uGuideB: S.uGuideB, uGuideC: S.uGuideC, uGuideTurn: S.uGuideTurn, uWeave: S.uWeave, uTime: S.uTime, uIn: S.uFieldIn, uDrain: S.uDrain }, "streams"),
             lanes: make(LANES_MATERIAL, { uView: S.uView, uPx: S.uPx, uTime: S.uTime, uIn: { value: 0 }, uLane: { value: [new THREE.Vector4(), new THREE.Vector4(), new THREE.Vector4()] }, uGap: { value: CATEGORIES.map(() => new THREE.Vector3()) } }, "lanes"),
             bodies: make(BODIES_MATERIAL, { uView: S.uView, uPx: S.uPx, uTime: S.uTime, uIcons: { value: this.icons }, uWeave: S.uWeave, uNamed: { value: 1 } }, "bodies"),
-            labels: make(LABELS_MATERIAL, { uView: S.uView, uText: { value: this.text } }, "labels"),
+            labels: make(LABELS_MATERIAL, { uView: S.uView, uText: { value: this.text }, uShare: { value: labelShare }, uGone: { value: new Float32Array(CATEGORIES.length) } }, "labels"),
             rocks: make(ROCKS_MATERIAL, { uView: S.uView, uTime: S.uTime, uIn: S.uFieldIn }, "rocks"),
+            leaving: make(
+                LEAVING_MATERIAL,
+                { uView: S.uView, uWeave: S.uWeave, uShadowR: S.uShadowR, uInc: S.uInc, uRoll: S.uRoll, uPx: S.uPx, uClock: { value: 0 }, uFall: { value: new THREE.Vector3(J.fall.early, J.fall.late, J.fall.wind) }, uBody: { value: Array.from({ length: COUNT }, () => new THREE.Vector4(0, 0, 1, 1e6)) } },
+                "leaving",
+            ),
         };
 
         this.rocks = buildRocks(SKILLS.rocks[quality]);
         const points = buildPoints(quality);
         const streams = buildStreams();
         const lanes = buildLanes();
-        this.geometries = [this.tri, this.bodies, this.labels, this.rocks, points, streams, lanes];
+        const grains = buildBodyGrains(quality, this.icons);
+        const none = new THREE.BufferGeometry();
+        this.geometries = [this.tri, this.bodies, this.labels, this.rocks, points, streams, lanes, grains, none];
         // Back to front: the streams, the rocks, the orbits' lines, every free particle, the bodies, the labels.
         const add = (o: THREE.Object3D, order: number) => {
             o.frustumCulled = false;
@@ -165,6 +181,13 @@ export class SkillsRig {
         add(new THREE.Points(points, this.m.points), 4);
         add(new THREE.Mesh(this.bodies, this.m.bodies), 5);
         add(new THREE.Mesh(this.labels, this.m.labels), 6);
+        // Leaving for Projects: what the technologies and the words become. Not drawn at any other time.
+        this.grains = new THREE.Points(grains, this.m.leaving);
+        this.wordGrains = new THREE.Points(none, this.m.leaving);
+        for (const p of [this.grains, this.wordGrains]) {
+            p.visible = false;
+            add(p, 7);
+        }
 
         this.screen = new THREE.Mesh(this.tri, this.m.finish);
         this.screen.name = "skills-picture";
@@ -239,6 +262,7 @@ export class SkillsRig {
         (S.uView.value as THREE.Vector4).set((L.w / 2 - L.hx) / L.s, (L.h / 2 - L.hy) / L.s, wd, hd);
         const px = this.size.h / hd;
         S.uPx.value = px;
+        this.leave(gl, f);
         S.uTime.value = f.time;
         S.uTau.value = hole.tau;
         S.uShadowR.value = hole.shadow;
@@ -274,7 +298,7 @@ export class SkillsRig {
         });
         this.m.lanes.uniforms.uIn.value = f.lanes;
         this.m.bodies.uniforms.uNamed.value = L.named ? 1 : 0;
-        writeBodies(this.bodies, f.labels, stacked ? 0.62 : 0.92);
+        writeBodies(this.bodies, f.labels * (f.leaving ? f.leaving.lanes : 1), stacked ? 0.62 : 0.92);
         writeLabels(this.labels, f.glow, stacked ? 0 : f.labels);
         if (this.rocksFor !== L.mode) {
             this.rocksFor = L.mode;
@@ -336,6 +360,44 @@ export class SkillsRig {
         gl.render(this.pass, this.camera);
     }
 
+    /** The departure for Projects: what is eaten away, and the grains it becomes. At any other time every value is the resting one. */
+    private leave(gl: THREE.WebGLRenderer, f: FrameState) {
+        const d = f.leaving;
+        this.shared.uDrain.value = d ? d.drain : 0;
+        this.m.main.uniforms.uFlare.value = d ? d.flare : 0;
+        if (!d) {
+            this.stay();
+            return;
+        }
+        if (!this.leaving) {
+            this.leaving = new Leaving(this.quality, this.text);
+            this.m.leaving.uniforms.uBody.value = this.leaving.bodies;
+        }
+        const L = this.leaving;
+        L.step(d.t, gl.domElement, f.layout);
+        writeGone(this.bodies, L.gone);
+        (this.m.labels.uniforms.uGone.value as Float32Array).set(L.labelGone);
+        this.m.leaving.uniforms.uClock.value = d.t;
+        const falling = d.t > J.bodies.from && d.t < J.bodies.to + J.bodies.lasts + 4.5;
+        this.grains.visible = falling;
+        if (L.geometry) this.wordGrains.geometry = L.geometry;
+        this.wordGrains.visible = falling && !!L.geometry;
+    }
+
+    /** Everything is whole again (the chapter is entered anew, or was never left). */
+    stay() {
+        if (!this.leaving) return;
+        this.leaving.dispose();
+        this.leaving = null;
+        writeGone(this.bodies, null);
+        (this.m.labels.uniforms.uGone.value as Float32Array).fill(0);
+        this.grains.visible = false;
+        this.wordGrains.visible = false;
+        this.wordGrains.geometry = this.geometries[this.geometries.length - 1];
+        this.shared.uDrain.value = 0;
+        this.m.main.uniforms.uFlare.value = 0;
+    }
+
     /** A lost context took the weave with it. */
     contextLost() {
         this.weaveDrawn = false;
@@ -343,6 +405,7 @@ export class SkillsRig {
     }
 
     dispose() {
+        this.stay();
         this.releaseTargets();
         this.weave.dispose();
         this.icons.dispose();
