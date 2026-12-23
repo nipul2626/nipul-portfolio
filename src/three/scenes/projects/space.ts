@@ -31,9 +31,10 @@ export const SPACE_GLSL = /* glsl */ `
 uniform vec4 uEye;       // back, side x, side y
 uniform vec2 uPivot;     // where parallel lines meet
 const vec2 STAR = vec2(${STAR.x.toFixed(1)}, ${STAR.y.toFixed(1)});
+// What the eye has passed has the scale 0.
 vec3 seenAt(vec2 p, float depth) {
-  float d = max(depth + uEye.x, 0.001);
-  return vec3(uPivot + ((p - uPivot) * depth - uEye.yz) / d, depth / d);
+  float d = depth + uEye.x;
+  return vec3(uPivot + ((p - uPivot) * depth - uEye.yz) / max(d, 0.001), d > 0.04 * depth ? depth / d : 0.0);
 }
 `;
 
