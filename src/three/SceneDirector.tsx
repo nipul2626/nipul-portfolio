@@ -4,7 +4,6 @@ import { lazy, Suspense, useEffect, useLayoutEffect, useMemo, useRef, type React
 import { useFrame } from "@react-three/fiber";
 import * as THREE from "three";
 import { chapterById, DESIGN_ASPECT, isChapterReady, type ChapterId } from "@/config/chapters";
-import { skillsPreview } from "@/config/skills";
 import { holdChapterStart, pointer, releaseChapterStart, stats, transition, useExperience } from "@/state/experience";
 import { markSceneCommitted } from "@/state/loadProgress";
 import { CHAPTER_READY_WAIT, chapterGroups, chapterReady, isChapterInPlace } from "./chapterGroups";
@@ -106,8 +105,7 @@ function OpeningLayer() {
  */
 function PrepareLayer() {
   const intro = useExperience((s) => s.intro);
-  // The Skills review preview starts on Skills, so only Skills is prepared there: About's preparation would compete with what is reviewed.
-  const ids = useMemo(() => (Object.keys(CHAPTER_PREPARE) as ChapterId[]).filter((id) => isChapterReady(id) && (!skillsPreview() || id === "skills")), []);
+  const ids = useMemo(() => (Object.keys(CHAPTER_PREPARE) as ChapterId[]).filter(isChapterReady), []);
   useLayoutEffect(() => {
     ids.forEach(holdChapterStart);
     return () => ids.forEach(releaseChapterStart);
