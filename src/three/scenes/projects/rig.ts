@@ -2,6 +2,7 @@ import * as THREE from "three";
 import { BELT, NEBULA, PROJECTS_SCENE, STAR } from "@/config/projects";
 import { WORLD_IDS, type WorldId } from "@/config/projectWorlds";
 import type { Quality } from "@/state/experience";
+import type { CosmosFrame } from "@/three/scenes/contact/journey";
 import { DOWN_MATERIAL, UP_MATERIAL } from "@/three/scenes/skills/shaders";
 import { createWeaveTarget, WEAVE_MATERIAL } from "@/three/shared/singularity/accretion";
 import { dropPicture, type ProjectsPictures, type Surface } from "./assets";
@@ -62,10 +63,33 @@ export interface FrameState {
     speed: number;
     hovered: WorldId | null;
     dt: number;
+    /** On the way to Contact, and there (three/scenes/contact): the larger sky round all this. Null in Projects. */
+    cosmos: CosmosFrame | null;
+}
+
+/** What the rig lends a guest to build with, and what it asks of it. Contact draws its larger sky into the same picture this way. */
+export interface RigKit {
+    quality: Quality;
+    shared: Record<string, THREE.IUniform>;
+    tri: THREE.BufferGeometry;
+    quad: THREE.BufferGeometry;
+    boulder: THREE.BufferGeometry;
+    make: (spec: THREE.ShaderMaterialParameters, uniforms: Record<string, THREE.IUniform>, name: string) => THREE.ShaderMaterial;
+    colour: (s: Surface) => THREE.Texture;
+    relief: (s: Surface) => THREE.Texture;
+    add: (o: THREE.Object3D, order: number) => void;
+    addSolid: (o: THREE.Object3D, order: number) => void;
+}
+export interface RigGuest {
+    readonly textures: readonly THREE.Texture[];
+    set(frame: CosmosFrame | null, layout: ProjectsLayout, time: number, px: number): void;
+    settle(w: World, time: number): void;
+    show(on: boolean): void;
+    dispose(): void;
 }
 
 /** The finished page: what everything else in this chapter leads to. */
-export const RESTING: Pick<FrameState, "nebula" | "star" | "stars" | "belt" | "near" | "motes" | "reveal" | "add" | "exposure" | "mask" | "passage" | "visit" | "speed" | "hovered" | "dt"> = {
+export const RESTING: Pick<FrameState, "nebula" | "star" | "stars" | "belt" | "near" | "motes" | "reveal" | "add" | "exposure" | "mask" | "passage" | "visit" | "speed" | "hovered" | "dt" | "cosmos"> = {
     nebula: { scale: 1, radius: 1e5, light: 1 },
     star: 1,
     stars: 1,
@@ -81,6 +105,7 @@ export const RESTING: Pick<FrameState, "nebula" | "star" | "stars" | "belt" | "n
     speed: 0,
     hovered: null,
     dt: 0,
+    cosmos: null,
 };
 
 /** A world that thins away takes its moons with it. */
@@ -132,6 +157,12 @@ export class ProjectsRig {
     private readonly stages: Stages;
     private nearFor = "";
     private readonly passage: THREE.Mesh;
+    private readonly sky: THREE.Mesh;
+    private readonly motes: THREE.Points;
+    private readonly belt: THREE.Mesh[] = [];
+    private guest: RigGuest | null = null;
+    private readonly kit: RigKit;
+    private readonly users = new Set<string>();
     private readonly shared: U;
     private readonly m: Record<"weave" | "assemble" | "sky" | "lay" | "down" | "up" | "finish" | "moons" | "lines" | "motes" | "belt" | "near" | "passage", THREE.ShaderMaterial>;
     private targets: { main: THREE.WebGLRenderTarget; hard: THREE.WebGLRenderTarget; down: THREE.WebGLRenderTarget[]; up: THREE.WebGLRenderTarget[] } | null = null;
@@ -216,7 +247,8 @@ export class ProjectsRig {
             this.geometries.push(g);
             return g;
         };
-        add(new THREE.Mesh(this.tri, this.m.sky), 0);
+        this.sky = new THREE.Mesh(this.tri, this.m.sky);
+        add(this.sky, 0);
         this.passage = new THREE.Mesh(this.tri, this.m.passage);
         add(this.passage, 90);
         add(new THREE.Mesh(own(buildOrbitLines()), this.m.lines), 1);
@@ -286,21 +318,69 @@ export class ProjectsRig {
             this.parts.push({ world, body, ring, crystals, moons, layers });
         });
         add(new THREE.Mesh(this.tri, this.m.lay), 70);
-        add(new THREE.Points(own(buildMotes(quality)), this.m.motes), 80);
+        this.motes = new THREE.Points(own(buildMotes(quality)), this.m.motes);
+        add(this.motes, 80);
 
         const rocks = BELT.rocks[quality];
-        shapes.forEach((shape, i) => add(new THREE.Mesh(own(beltInstances(shape, Math.floor(rocks / shapes.length), i)), this.m.belt), 1, this.hard));
+        shapes.forEach((shape, i) => {
+            const mesh = new THREE.Mesh(own(beltInstances(shape, Math.floor(rocks / shapes.length), i)), this.m.belt);
+            this.belt.push(mesh);
+            add(mesh, 1, this.hard);
+        });
         this.near = own(nearInstances(boulder));
         this.nearMesh = new THREE.Mesh(this.near, this.m.near);
         add(this.nearMesh, 3, this.hard);
         this.stages = new Stages(make, S, boulder, quality, (o, order) => add(o, order, this.hard), add);
         this.geometries.push(...shapes, boulder, ...this.stages.geometries);
+        this.kit = {
+            quality, shared: S, tri: this.tri, quad: this.quad, boulder, make,
+            colour: (s) => pictures.colour[s],
+            relief: (s) => this.relief[s].texture,
+            add: (o, order) => add(o, order),
+            addSolid: (o, order) => add(o, order, this.hard),
+        };
 
         this.screen = new THREE.Mesh(this.tri, this.m.finish);
         this.screen.name = "projects-picture";
         this.screen.frustumCulled = false;
         this.screen.renderOrder = 10;
         this.screen.raycast = () => {};
+    }
+
+    /** Takes a guest in: what it adds is compiled and its pictures are put on the card, piece by piece. Until then it is not drawn. */
+    async receive(gl: THREE.WebGLRenderer, make: (kit: RigKit) => RigGuest, breath: () => Promise<void>) {
+        const guest = make(this.kit);
+        const rt = target(1, 1);
+        const before = gl.getRenderTarget();
+        guest.show(true);
+        const wait: Promise<unknown>[] = [];
+        try {
+            gl.setRenderTarget(rt);
+            wait.push(gl.compileAsync(this.world, this.camera), gl.compileAsync(this.hard, this.camera));
+        } finally {
+            gl.setRenderTarget(before);
+            guest.show(false);
+        }
+        await Promise.all(wait);
+        rt.dispose();
+        for (const t of guest.textures) {
+            await breath();
+            gl.initTexture(t);
+        }
+        this.guest = guest;
+    }
+
+    get hasGuest() {
+        return !!this.guest;
+    }
+
+    /** Projects and Contact show the same picture; its targets are freed when neither does any more. */
+    use(who: string) {
+        this.users.add(who);
+    }
+    leave(who: string) {
+        this.users.delete(who);
+        if (!this.users.size) this.releaseTargets();
     }
 
     /** Compiles every program as it is drawn, off the page's thread where the browser can. Resolves when all are ready. */
@@ -418,11 +498,19 @@ export class ProjectsRig {
         v4(S.uBelt).set(f.belt.form, f.belt.light * (V ? 1 - 0.45 * V.way : 1), 0, 0);
         v4(S.uIn).set(f.motes.wind * (V ? V.lines : 1), f.motes.far, f.motes.near, f.motes.orbits * (V ? V.lines : 1));
         v4(this.m.near.uniforms.uBelt).set(1, near, 1 - near, 0);
+        const C = this.guest ? f.cosmos : null;
+        // On the way to Contact the eye draws back between them: they pass out of the frame at its corners.
+        if (C) v4(this.m.near.uniforms.uBelt).set(1, 1, 1 - near, 1);
         this.nearMesh.visible = near > 0.001;
+        for (const mesh of this.belt) mesh.visible = !C || f.belt.light > 0.02;
+        this.motes.visible = !C || Math.max(f.motes.wind, f.motes.far, f.motes.near, f.motes.orbits) > 0.001;
+        const seen = !C || f.nebula.light > 0.001 || f.star > 0.001;
+        this.sky.visible = seen;
+        this.guest?.set(C, L, f.time, px);
         this.passage.visible = !!f.passage;
         if (f.passage) v4(this.m.passage.uniforms.uPass).set(f.passage.travelled, f.passage.end, f.passage.light, 0);
 
-        this.system.step(f.time, L.mode, f.eye, f.reveal, V, f.hovered, f.dt);
+        this.system.step(f.time, L.mode, f.eye, f.reveal, V, f.hovered, f.dt, C ? (w) => this.guest!.settle(w, f.time) : undefined);
         v4(S.uEye).set(f.eye.back, f.eye.x, f.eye.y, 0);
         const visited = V ? this.system.worlds.find((w) => w.id === V.id)! : null;
         this.stages.step(V, visited, L, f.speed);
@@ -464,6 +552,10 @@ export class ProjectsRig {
             if (V && world === visited) air.lerp(this.near_.set(...(V.stage.air as [number, number, number])), part(V.way, [0.2, 0.75]));
             v4(u.uSpin).set(world.ground, world.clouds, f.time, 0);
             v4(u.uC).w = world.lit;
+            // Small and far (Contact), their air is only a thin line.
+            const thin = C ? 1 - C.worlds : 1;
+            v4(u.uC).y = world.presence.air * (0.35 + 0.65 * thin);
+            v4(u.uB).w = world.look.aura * thin;
             u.uPxR.value = Math.max(world.r * px, 0.5);
             if (ring && world.look.ring) {
                 v4(ring.uniforms.uD).z = ((f.time / world.look.ring.period) * TAU) % TAU;
@@ -504,10 +596,12 @@ export class ProjectsRig {
         gl.setClearColor(0x000000, 0);
         gl.clear(true, true, false);
         gl.render(this.hard, this.camera);
-        gl.setClearColor(colour, alpha);
         this.m.lay.uniforms.uSolids.value = T.hard.texture;
         gl.setRenderTarget(T.main);
+        // The sky covers everything; without it there is nothing to begin from but the dark.
+        if (!seen) gl.clear(true, false, false);
         gl.render(this.world, this.camera);
+        gl.setClearColor(colour, alpha);
         let src = T.main;
         T.down.forEach((t, i) => {
             const u = this.m.down.uniforms;
@@ -568,6 +662,7 @@ export class ProjectsRig {
 
     dispose() {
         this.releaseTargets();
+        this.guest?.dispose();
         this.weave.dispose();
         Object.values(this.relief).forEach((t) => t.dispose());
         this.profiles.forEach((t) => t.dispose());
