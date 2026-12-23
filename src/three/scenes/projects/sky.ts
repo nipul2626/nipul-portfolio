@@ -25,6 +25,7 @@ uniform float uTime;
 uniform vec4 uNeb;       // the maps' scale round the star now, light of the strands, light of the gas, radius lit so far (design px)
 uniform vec4 uStar;      // place now (design px), scale, light
 uniform float uStarsIn;
+uniform vec4 uWash;      // the light of a world one is visiting, in the gas: colour, how much
 const vec4 MAP = vec4(${NEBULA.x.toFixed(1)}, ${NEBULA.y.toFixed(1)}, ${NEBULA.w.toFixed(1)}, ${NEBULA.h.toFixed(1)});
 float h1(vec2 p) { vec3 q = fract(vec3(p.xyx) * 0.1031); q += dot(q, q.yzx + 33.33); return fract((q.x + q.y) * q.z); }
 vec3 stars(vec2 p, float cell, float keep, float size) {
@@ -45,9 +46,10 @@ vec4 wound(vec2 al, vec2 turnBy, vec2 climb, float wind, float reach, float turn
   return textureGrad(uWeave, uv, 1.6 * vec2(du.x, dv.x), 1.6 * vec2(du.y, dv.y));
 }
 vec3 heat(float L, float cool) {
-  // Magenta and violet when dim, rose, gold and white as it brightens; \`cool\` 0 starts from ember instead.
-  vec3 a = vec3(1.15 * L, 0.05 * L + 0.26 * L * L / (1.0 + 0.28 * L), 0.86 * L + 0.14 * L * L / (1.0 + 0.3 * L));
-  vec3 b = vec3(1.5 * L, 0.46 * L * L / (1.0 + 0.2 * L), 0.16 * L + 0.08 * L * L * L / (1.0 + 0.16 * L * L));
+  // Violet when dim, then magenta, rose and gold as it brightens; \`cool\` 0 goes by crimson, orange and amber instead.
+  float hot = L * L / (1.0 + 0.45 * L);
+  vec3 a = mix(vec3(0.46, 0.03, 1.10), vec3(1.25, 0.07, 0.70), smoothstep(0.15, 1.0, L)) * L + vec3(0.35, 0.30, 0.10) * hot;
+  vec3 b = mix(vec3(1.10, 0.05, 0.10), vec3(1.55, 0.34, 0.03), smoothstep(0.10, 0.9, L)) * L + vec3(0.35, 0.42, 0.13) * hot;
   return mix(b, a, cool);
 }
 void main() {
@@ -67,20 +69,31 @@ void main() {
   // The maps hold square roots: 0..1 for 0..8 and 0..2.
   vec3 strands = mix(s0 * s0, s1 * s1, w) * 8.0;
   // Deeper between the currents, so they stand in darkness and not in fog.
-  strands *= smoothstep(-0.10, 0.85, max(strands.r, max(strands.g, strands.b)));
+  float bright = max(strands.r, max(strands.g, strands.b));
+  strands *= smoothstep(0.05, 1.7, bright) * 1.08;
   vec3 g0 = texture2D(uGas, uv - v * (a - 0.5) * 1.6).rgb, g1 = texture2D(uGas, uv - v * (b - 0.5) * 1.6).rgb;
   vec3 gas = mix(g0 * g0, g1 * g1, w) * 2.0;
   // Light runs along the currents: a slow swell that travels outward.
   vec4 W = texture2D(uWeave, vec2(atan(n.y - STAR.y, n.x - STAR.x) * 0.3183099, log(far + 40.0) * 0.42 - uTime * 0.011));
-  strands = mix(strands, strands * vec3(0.70, 0.80, 1.10), smoothstep(0.35, 0.85, strands.b / (strands.r + 1e-3)));
+  // Its colours stand apart: whole regions lean to crimson and ember, others to deep violet; between them, magenta. None turns to pale pink.
+  float pink = smoothstep(0.35, 0.85, strands.b / (strands.r + 1e-3)), lum = dot(strands, vec3(0.45, 0.15, 0.4));
+  vec4 Z = texture2D(uWeave, (n - STAR) * vec2(0.00052, 0.00074) + vec2(0.31, 0.62), 4.0);
+  float region = Z.z + 0.16 * smoothstep(120.0, 620.0, far) * sin(atan(n.y - STAR.y, n.x - STAR.x) * 2.0 + 0.9);
+  vec3 violet = lum * vec3(0.52, 0.045, 1.35), magenta = lum * vec3(1.25, 0.06, 0.72), ember = lum * vec3(1.65, 0.22 + 0.30 * smoothstep(0.4, 2.0, lum), 0.05);
+  vec3 toned = mix(violet, magenta, smoothstep(0.30, 0.46, region));
+  toned = mix(toned, ember, smoothstep(0.44, 0.58, region));
+  strands = mix(strands, toned, pink * 0.92) * (1.0 - 0.42 * exp(-far * far / 90000.0));
   float swell = 0.74 + 0.62 * smoothstep(0.3, 0.75, W.z);
   float lit = smoothstep(uNeb.w, uNeb.w * 0.72 - 1.0, far);
   float front = exp(-pow((far - uNeb.w * 0.9) / 70.0, 2.0)) * step(uNeb.w, 1600.0);
   // Beyond the maps' edges they are mirrored: they fall away there, sooner while the whole of them is seen from afar.
   vec2 e = max(abs(uv - 0.5) - 0.42, 0.0);
   float edge = exp(-dot(e, e) * mix(26.0, 240.0, smoothstep(1.0, 0.86, uNeb.x)));
-  vec3 c = (strands * swell * uNeb.y * (1.0 + 1.3 * front) + gas * gas * 1.6 * uNeb.z + gas * 0.10 * uNeb.z) * lit * edge;
-  c += vec3(0.0022, 0.0006, 0.0052) * lit;
+  gas *= vec3(0.95, 0.62, 0.85);
+  vec3 c = (strands * swell * uNeb.y * (1.0 + 1.3 * front) + gas * gas * 1.5 * uNeb.z + gas * 0.035 * uNeb.z) * lit * edge;
+  float body_ = dot(gas, vec3(0.4)) + dot(strands, vec3(0.05));
+  c = mix(c, uWash.rgb * (body_ * body_ * 0.55 + body_ * 0.06), uWash.w);
+  c += vec3(0.0012, 0.0003, 0.0026) * lit;
   vec2 q = STAR + (p - uStar.xy) / mix(1.0, uStar.z, 0.35);
   float veil = 1.0 / (1.0 + 2.2 * max(c.r, c.b));
   c += (stars(q, 27.0, 0.2, 0.55) * 0.55 + stars(q + 511.0, 71.0, 0.26, 0.95) * 1.1) * veil * uStarsIn;
@@ -104,25 +117,25 @@ void main() {
     float breath = 1.0 + 0.045 * sin(uTime * 0.45) + 0.03 * sin(uTime * 0.27 + 1.0);
     // The heart: white, its edge eaten and thrown out by the plasma.
     float rag = r + (C.z - 0.5) * 34.0 + (B.z - 0.5) * 18.0 - A.y * 12.0;
-    float heart = 1.0 - smoothstep(R * 0.10, R * 1.12, rag);
-    float body = exp(-max(r - R * 0.7, 0.0) / 34.0);
-    float sheet = exp(-r / 58.0), out_ = exp(-r / 105.0);
+    float heart = 1.0 - smoothstep(R * 0.05, R * 0.92, rag);
+    float body = exp(-max(r - R * 0.6, 0.0) / 28.0);
+    float sheet = exp(-r / 46.0), out_ = exp(-r / 100.0);
     float thread = A.x * 1.1 + B.x * 1.0 + A.y * 1.5 + B.y * 1.0;
     thread *= 0.25 + 1.3 * smoothstep(0.32, 0.72, C.z);
     float arms = smoothstep(0.30, 0.72, 0.5 * A.z + 0.5 * C.z);
     float L = thread * thread * (1.5 * sheet + 0.5 * out_ * arms) + arms * sheet * 0.35;
-    L *= L / (0.55 + L) * 1.1;
+    L *= L / (0.95 + L) * 0.95;
     float knot = (A.w + B.w) * (0.5 + 0.5 * sin(uTime * 0.7 + al.x * 4.0 + al.y * 9.0));
-    vec3 pl = heat(L * 1.05 * breath, smoothstep(0.30, 0.62, B.z * 0.6 + C.z * 0.5 + r / 900.0));
-    pl += vec3(2.6, 1.7, 1.5) * knot * out_ * 1.1;
-    vec3 core = vec3(3.6, 3.0, 2.7) * heart * 1.9 + vec3(2.7, 1.30, 0.62) * body * body * 0.9 * (0.4 + thread) + vec3(1.6, 0.26, 1.15) * body * 0.4;
+    vec3 pl = heat(L * 1.05 * breath, smoothstep(0.40, 0.66, B.z * 0.6 + C.z * 0.5 + r / 1100.0));
+    pl += vec3(2.6, 1.6, 0.8) * knot * out_ * 1.1;
+    vec3 core = vec3(3.6, 3.0, 2.7) * heart * 1.9 + vec3(2.7, 1.30, 0.62) * body * body * 0.9 * (0.4 + thread) + vec3(1.6, 0.42, 0.16) * body * 0.5;
     // Arcs: thin loops of light standing off the heart.
     float ax = r / R - (1.75 + 0.22 * sin(al.x * 3.0 + uTime * 0.16) + 0.16 * sin(al.x * 5.0 - uTime * 0.11 + 2.0));
     float arc = exp(-pow(ax / 0.035, 2.0)) * smoothstep(0.45, 0.8, C.z) * 0.9;
-    pl += vec3(2.2, 0.95, 1.15) * arc;
+    pl += vec3(2.2, 1.0, 0.42) * arc;
     // A breath of light that leaves it now and then, thinning as it goes.
     float ph = fract(uTime / 11.0), shell = exp(-pow((r - 60.0 - 330.0 * ph) / (14.0 + 40.0 * ph), 2.0)) * (1.0 - ph) * smoothstep(0.0, 0.12, ph);
-    pl += vec3(0.75, 0.16, 0.62) * shell * (0.25 + thread) * 0.5;
+    pl += vec3(0.85, 0.20, 0.30) * shell * (0.25 + thread) * 0.5;
     pl *= 1.0 - smoothstep(150.0, 400.0, r);
     c = c * (1.0 - 0.75 * heart) * (0.42 + 0.58 * smoothstep(60.0, 260.0, r)) + (pl + core * breath) * uStar.w;
   }
