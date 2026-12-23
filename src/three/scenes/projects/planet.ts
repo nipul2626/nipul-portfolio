@@ -28,6 +28,8 @@ uniform vec4 uSpin;        // turn of the ground, of the clouds (0..1), time, ma
 uniform mat3 uAxis;        // view to body
 uniform vec3 uSun;         // toward the light (view)
 uniform vec3 uEmber, uAir, uCloud, uTone;
+uniform vec4 uFault;       // a second light from the ground where the ground itself is that colour (faults), and 1 if there is one
+uniform float uWake;       // the world answers a visitor: 0 at rest, 1 fully awake
 uniform vec4 uA;           // ember gain, relief, gloss, sunlight
 uniform vec4 uB;           // air depth (radii), air reach, cloud gain, aura
 uniform vec4 uC;           // presence: glow, air, halo; how far it is lit (0..1, the star's light reaching it)
@@ -55,7 +57,8 @@ void main() {
     gx.x -= floor(gx.x + 0.5); gy.x -= floor(gy.x + 0.5);
     gx *= 0.8; gy *= 0.8;
     vec2 at = vec2(uv.x + uSpin.x, uv.y);
-    vec3 ground = readAt(uColour, at, gx, gy).rgb * uTone;
+    vec3 raw = readAt(uColour, at, gx, gy).rgb, ground = raw * uTone;
+    vec3 fire = mix(uEmber, uFault.rgb, uFault.w * smoothstep(0.015, 0.10, raw.r - raw.g));
     vec4 rel = readAt(uRelief, at, gx, gy);
     ground *= 0.72 + 0.9 * smoothstep(0.02, 0.35, dot(ground, vec3(0.34)));
     // Finer ground, from the same map read closer (only where there are pixels for it).
@@ -97,25 +100,28 @@ void main() {
     float g = rel.z * rel.z * 4.0;
     float soft = textureLod(uRelief, at, 5.0).z;
     float heat = g * beat * (1.0 - 0.25 * day * diff) * (1.0 - 0.8 * smoothstep(0.2, 0.8, cloud * uB.z));
-    vec3 tint = pow(uEmber, vec3(1.0 / (0.42 + heat)));
-    col += (tint * heat * heat * 3.4 + uEmber * heat * 0.16 + uEmber * soft * soft * 0.55 * beat) * uA.x * uC.x * smoothstep(0.0, 0.7, lit);
+    // Awake, its light runs along the ground in slow waves from pole to pole.
+    float wave = 1.0 + uWake * (0.55 + 1.5 * pow(0.5 + 0.5 * sin(b.y * 7.0 - uSpin.z * 2.1 + rel.x * 2.0), 6.0));
+    heat *= mix(1.0, wave, step(0.001, uWake));
+    vec3 tint = pow(fire, vec3(1.0 / (0.42 + heat)));
+    col += (tint * heat * heat * 3.4 + fire * heat * 0.16 + fire * soft * soft * 0.55 * beat) * uA.x * uC.x * smoothstep(0.0, 0.7, lit);
     // Clouds.
     float cover = smoothstep(0.22, 0.95, cloud) * min(1.0, uB.z);
     float form = clamp(base * 1.35 + 0.22 + (cloud - ahead) * 2.4, 0.0, 1.9);
-    vec3 cc = uCloud * (form * vec3(1.0, 0.86, 0.95) * uA.w * 0.62 + 0.02) * lit + uEmber * soft * soft * 0.35 * uC.x;
+    vec3 cc = uCloud * (form * vec3(1.0, 0.86, 0.95) * uA.w * 0.62 + 0.02) * lit + fire * soft * soft * 0.35 * uC.x;
     col = mix(col, cc, cover * 0.94);
     // Air, seen through at the limb.
     float limb = pow(1.0 - n.z, 2.6), thin = pow(1.0 - n.z, 7.0);
     float round_ = smoothstep(-uB.y - 0.25, 0.65, base);
     col = mix(col, uAir * 0.16 * round_ * lit, limb * 0.55);
-    col += uAir * (limb * 0.55 + thin * 1.9) * round_ * lit * uC.y;
+    col += uAir * (limb * 0.55 + thin * 1.9) * mix(round_, 1.0, uWake * 0.5) * lit * uC.y * (1.0 + 0.7 * uWake);
   }
   // Beyond the limb: a thin bright shell, then a wide halo.
   float out_ = max(d - 1.0, 0.0);
   float side = smoothstep(-uB.y - 0.2, 0.85, toSun);
   float shell = exp(-out_ / uB.x) * 1.25 + exp(-out_ / (uB.x * 4.5)) * 0.26 * uC.z;
   shell *= 1.0 - smoothstep(0.55, 1.0, out_ / (vReach - 1.0));
-  vec3 add = uAir * shell * side * lit * uC.y;
+  vec3 add = uAir * shell * mix(side, 1.0, uWake * 0.45) * lit * uC.y * (1.0 + 0.9 * uWake);
   if (uB.w > 0.0 && d < uReachEdge) {
     // Threads of light in the air: they wind round the world.
     float an = atan(vQ.y, vQ.x);
