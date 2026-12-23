@@ -1,3 +1,4 @@
+"use client";
 
 import { useEffect, useMemo } from "react";
 import { useFrame, useLoader } from "@react-three/fiber";
@@ -6,7 +7,7 @@ import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 import { MeshoptDecoder } from "three/examples/jsm/libs/meshopt_decoder.module.js";
 import { clone as cloneSkinned } from "three/examples/jsm/utils/SkeletonUtils.js";
 import { ASSETS, ASTRONAUT, CENTRE, EFFECTS, MOTION, PXU, designToWorld } from "@/config/arrival";
-import { LIMB_BONES, TAU, createAstronautMotion, resetAstronautMotion, sampleAstronaut } from "./astronautMotion";
+import { LIMB_BONES, TAU, createAstronautMotion, resetAstronautMotion, sampleAstronaut, type AstronautMotion } from "./astronautMotion";
 import { AstronautParticles, type ParticleAnchors } from "./AstronautParticles";
 import { fxBus } from "./effects/fxBus";
 import { motion } from "./motion";
@@ -17,6 +18,7 @@ interface PoseFile {
 }
 
 const DEG = Math.PI / 180;
+const NONE = [0, 0, 0] as const;
 
 /** Same pseudo-random phase the approved render used for each lamp's slow pulse. */
 const phase = (n: number) => {
@@ -41,6 +43,22 @@ function glowTexture() {
     return t;
 }
 
+/**
+ * Another chapter's use of the same astronaut (Contact): it brings its own clock and says where the body stands; the model, the approved
+ * pose, the zero-gravity motion, the answer to the pointer and the lamps are the ones below. Without it everything is Arrival's.
+ */
+export interface AstronautStage {
+    now: () => number;
+    /** Puts the body where it is now (position, orientation), and returns how large one design px is there (world units); 0: not to be seen. */
+    put: (body: THREE.Group, sample: AstronautMotion) => number;
+    /** How much of its surroundings the suit and the visor mirror. */
+    env: { suit: number; visor: number };
+    glow: { size: number; opacity: number };
+    spill: { intensity: number; distance: number };
+    /** Turns added to the approved pose, by joint (degrees). */
+    joints?: Partial<Record<string, readonly [number, number, number]>>;
+}
+
 /** The four bones whose skinning matrices the particles need at the approved pose. */
 const ANCHOR_BONES = ["head", "spine", "p_shin", "n_shin"] as const;
 
@@ -52,7 +70,7 @@ const ANCHOR_BONES = ["head", "spine", "p_shin", "n_shin"] as const;
  * The backpack and every piece of equipment are skinned to the torso bone, so they cannot move relative to it. The lamp glows and their
  * spill light ride the torso bone too, so they stay on the lenses.
  */
-export function Astronaut({ envMap }: { envMap: THREE.Texture }) {
+export function Astronaut({ envMap, stage }: { envMap: THREE.Texture; stage?: AstronautStage }) {
     const gltf = useLoader(GLTFLoader, ASSETS.astronaut.glb, (loader) => {
         loader.setMeshoptDecoder(MeshoptDecoder);
     });
@@ -94,7 +112,7 @@ export function Astronaut({ envMap }: { envMap: THREE.Texture }) {
         };
 
         // Reflections come from our own glowing-panel room; the visor is a mirror so it gets less.
-        const seen = new Set<THREE.Material>();
+        const seen = new Map<THREE.Material, THREE.MeshStandardMaterial>();
         const lenses: THREE.Mesh[] = [];
         const skinned: THREE.SkinnedMesh[] = [];
         model.traverse((o) => {
@@ -104,12 +122,16 @@ export function Astronaut({ envMap }: { envMap: THREE.Texture }) {
             mesh.receiveShadow = false;
             mesh.frustumCulled = false; // the posed body leaves the bounding sphere measured at rest
             if ((o as THREE.SkinnedMesh).isSkinnedMesh) skinned.push(o as THREE.SkinnedMesh);
-            const mat = mesh.material as THREE.MeshStandardMaterial;
-            if (!seen.has(mat)) {
-                seen.add(mat);
+            const source = mesh.material as THREE.MeshStandardMaterial;
+            if (!seen.has(source)) {
+                // The loader's materials are Arrival's; another chapter lights copies of them (same programs, same textures).
+                const mat = stage ? source.clone() : source;
+                seen.set(source, mat);
                 mat.envMap = envMap;
-                mat.envMapIntensity = mat.name === "M_Chrome" ? ASTRONAUT.visorEnvIntensity : ASTRONAUT.envIntensity;
+                const chrome = mat.name === "M_Chrome";
+                mat.envMapIntensity = stage ? (chrome ? stage.env.visor : stage.env.suit) : chrome ? ASTRONAUT.visorEnvIntensity : ASTRONAUT.envIntensity;
             }
+            if (stage) mesh.material = seen.get(source)!;
             if (mesh.name.startsWith("lamp_lens")) lenses.push(mesh);
         });
 
@@ -174,7 +196,7 @@ export function Astronaut({ envMap }: { envMap: THREE.Texture }) {
         });
 
         // 2D: the backpack lamps' halos and bloom (Effects.tsx) follow these points. Each lens takes the strength of the nearest approved lamp.
-        glows.forEach((g, i) => {
+        if (!stage) glows.forEach((g, i) => {
             const w = g.local.clone().applyMatrix4(spine.matrixWorld);
             const dx = CENTRE.x + w.x / -w.z / PXU;
             const dy = CENTRE.y - w.y / -w.z / PXU;
@@ -190,26 +212,27 @@ export function Astronaut({ envMap }: { envMap: THREE.Texture }) {
             fxBus.lampPos[i]?.set(w.x, w.y, w.z + 0.06);
             fxBus.lampStrength[i] = best[2];
         });
-        fxBus.lampCount = Math.min(glows.length, fxBus.lampPos.length);
+        if (!stage) fxBus.lampCount = Math.min(glows.length, fxBus.lampPos.length);
 
         resetAstronautMotion();
-        return { group, glows, tex, joints, spine, sharedSkeleton, anchors, sample: createAstronautMotion(), lastT: Number.NaN, tmp: new THREE.Vector3() };
-    }, [gltf, poseFile, envMap]);
+        return { group, glows, tex, joints, spine, sharedSkeleton, anchors, sample: createAstronautMotion(), lastT: Number.NaN, tmp: new THREE.Vector3(), copies: stage ? [...seen.values()] : [] };
+    }, [gltf, poseFile, envMap, stage]);
 
     useEffect(
         () => () => {
             built.tex.dispose();
-            fxBus.lampCount = 0;
+            if (!stage) fxBus.lampCount = 0;
+            built.copies.forEach((m) => m.dispose());
             built.glows.forEach((g) => g.sprite.material.dispose());
             built.sharedSkeleton?.dispose();
         },
-        [built],
+        [built, stage],
     );
 
     // After the clock (priority -100) and before the render; a non-positive priority leaves R3F's own rendering alone.
     useFrame(() => {
-        const t = motion.t;
-        if (t === built.lastT) return; // reduced motion or a frozen review clock: nothing to do
+        const t = stage ? stage.now() : motion.t;
+        if (t === built.lastT && !stage) return; // reduced motion or a frozen review clock: nothing to do
         built.lastT = t;
         const { group, joints, glows, spine, sample, tmp } = built;
         sampleAstronaut(t, sample);
@@ -217,25 +240,36 @@ export function Astronaut({ envMap }: { envMap: THREE.Texture }) {
         for (let i = 0; i < joints.length; i++) {
             const j = joints[i];
             if (!j.node) continue;
-            j.node.rotation.set((j.base[0] + sample.limbs[i * 3]) * DEG, (j.base[1] + sample.limbs[i * 3 + 1]) * DEG, (j.base[2] + sample.limbs[i * 3 + 2]) * DEG, "ZYX");
+            const more = stage?.joints?.[LIMB_BONES[i]] ?? NONE;
+            j.node.rotation.set((j.base[0] + more[0] + sample.limbs[i * 3]) * DEG, (j.base[1] + more[1] + sample.limbs[i * 3 + 1]) * DEG, (j.base[2] + more[2] + sample.limbs[i * 3 + 2]) * DEG, "ZYX");
         }
         const depth = ASTRONAUT.depth - sample.dz;
-        group.position.set(...designToWorld(ASTRONAUT.centre.x + sample.dx, ASTRONAUT.centre.y + sample.dy, depth));
-        group.rotation.set(sample.pitch * DEG, (ASTRONAUT.yawDeg + sample.yaw) * DEG, sample.roll * DEG, "YXZ");
+        let pxAtDepth = PXU * depth;
+        if (stage) {
+            pxAtDepth = stage.put(group, sample);
+            group.visible = pxAtDepth > 0;
+            for (const g of glows) g.sprite.visible = group.visible;
+            if (!group.visible) return;
+        } else {
+            group.position.set(...designToWorld(ASTRONAUT.centre.x + sample.dx, ASTRONAUT.centre.y + sample.dy, depth));
+            group.rotation.set(sample.pitch * DEG, (ASTRONAUT.yawDeg + sample.yaw) * DEG, sample.roll * DEG, "YXZ");
+        }
         group.updateMatrixWorld(true);
 
-        const pxAtDepth = PXU * depth;
+        const glow = stage?.glow ?? ASTRONAUT.glow;
+        const spill = stage?.spill ?? ASTRONAUT.spill;
         for (let i = 0; i < glows.length; i++) {
             const g = glows[i];
             tmp.copy(g.local).applyMatrix4(spine.matrixWorld);
-            fxBus.lampPos[i]?.set(tmp.x, tmp.y, tmp.z + 0.06);
+            if (!stage) fxBus.lampPos[i]?.set(tmp.x, tmp.y, tmp.z + 0.06);
             const wave = Math.sin((TAU * t) / MOTION.astronaut.lampPeriod + g.wob);
             const pulse = 0.86 + 0.14 * wave;
             g.sprite.position.set(tmp.x, tmp.y, tmp.z + 0.05);
             g.light.position.set(tmp.x, tmp.y, tmp.z + ASTRONAUT.spill.offset);
-            g.light.intensity = ASTRONAUT.spill.intensity * pulse;
-            g.sprite.material.opacity = ASTRONAUT.glow.opacity * pulse;
-            g.sprite.scale.setScalar(ASTRONAUT.glow.size * pxAtDepth * (0.96 + 0.04 * wave));
+            g.light.intensity = spill.intensity * pulse;
+            g.light.distance = spill.distance;
+            g.sprite.material.opacity = glow.opacity * pulse;
+            g.sprite.scale.setScalar(glow.size * pxAtDepth * (0.96 + 0.04 * wave));
         }
     });
 
@@ -248,7 +282,7 @@ export function Astronaut({ envMap }: { envMap: THREE.Texture }) {
                     <primitive object={g.light} />
                 </group>
             ))}
-            <AstronautParticles anchors={built.anchors} />
+            {!stage && <AstronautParticles anchors={built.anchors} />}
         </>
     );
 }
