@@ -201,7 +201,11 @@ export function Storyboard() {
     useFrame((state, delta) => {
         const about = chapterGroups.about;
         const arrival = chapterGroups.arrival;
-        const { direction, elapsed, duration, reduced } = aboutTransition();
+        const chapters = aboutTransition();
+        const { elapsed, duration, reduced } = chapters;
+        // S5: this storyboard is Arrival's and About's. To Skills About falls together (collapse/Collapse.tsx), and back from it the picture
+        // cross-fades (SkillsScene.tsx): in both, About's world is simply at rest here.
+        const direction = chapters.other === "arrival" ? chapters.direction : null;
         frame.set(framing.cx, framing.cy, framing.wd, framing.hd);
         const remade = copies.resize(gl, frame);
         // The window this frame is drawn in (4B-6): Arrival's while Arrival is drawn (held, copied or handed back to), About's while
