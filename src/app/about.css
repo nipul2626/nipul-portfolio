@@ -227,11 +227,11 @@
  */
 .intro-root[data-leaving="arrival"] .hero,
 .intro-root[data-leaving="arrival"] .scroll-hint { opacity: 0; transition: opacity 0.45s ease-in; }
-/* About to Arrival (S5: and Skills to Arrival): the hero comes back as Arrival's picture settles (the storyboard's last part), not over the leaving panel. */
+/* About to Arrival (and Skills or Projects to Arrival): the hero comes back as Arrival's picture settles (the storyboard's last part), not over the leaving panel. */
 @keyframes about-hero-back { from { opacity: 0; } to { opacity: 1; } }
-.intro-root:is([data-leaving="about"], [data-leaving="skills"]) .hero,
-.intro-root:is([data-leaving="about"], [data-leaving="skills"]) .scroll-hint { animation: about-hero-back 0.45s ease-out 1.05s both; }
+.intro-root:is([data-leaving="about"], [data-leaving="skills"], [data-leaving="projects"]) .hero,
+.intro-root:is([data-leaving="about"], [data-leaving="skills"], [data-leaving="projects"]) .scroll-hint { animation: about-hero-back 0.45s ease-out 1.05s both; }
 @media (prefers-reduced-motion: reduce) {
-  .intro-root:is([data-leaving="about"], [data-leaving="skills"]) .hero,
-  .intro-root:is([data-leaving="about"], [data-leaving="skills"]) .scroll-hint { animation-duration: 0.3s; animation-delay: 0.3s; }
+  .intro-root:is([data-leaving="about"], [data-leaving="skills"], [data-leaving="projects"]) .hero,
+  .intro-root:is([data-leaving="about"], [data-leaving="skills"], [data-leaving="projects"]) .scroll-hint { animation-duration: 0.3s; animation-delay: 0.3s; }
 }
