@@ -5,16 +5,21 @@ import { useFrame, useThree } from "@react-three/fiber";
 import { PROJECTS_SCENE } from "@/config/projects";
 import { SKILLS_TO_PROJECTS } from "@/config/skillsToProjects";
 import { pointer, transition, useExperience } from "@/state/experience";
-import { projectsDom, useProjects } from "@/state/projects";
+import { stageFor } from "@/config/projectStages";
+import { projectsDom, resetVisit, stepVisit, useProjects, visitClock, worldOf } from "@/state/projects";
 import { chapterGroups, holdChapter, releaseChapter } from "@/three/chapterGroups";
 import { reviewParams } from "@/three/scenes/arrival/review";
 import { arrivalAt } from "./arrival";
 import { projectsLayout } from "./layout";
 import { projectsPrepareReport, takeProjectsRig } from "./prepare";
 import { RESTING, type FrameState, type ProjectsRig } from "./rig";
+import { makeVisit, visitAt, type VisitFrame } from "./visit";
 
 /** The chapter's clock: `t` runs with the frames (each step capped, so a hidden tab pauses it), `entrance` from the first ready frame. */
 export const projectsMotion = { t: 0, entrance: -1, frozen: false };
+
+/** With reduced motion: seconds to darken, and again to lighten. */
+const CUT = 0.35;
 
 const smooth = (x: number) => {
     const k = Math.min(1, Math.max(0, x));
@@ -24,7 +29,9 @@ const smooth = (x: number) => {
 /**
  * The Projects chapter's world, "The Planetary Archive": the neutron star, its nebula, the worlds and the belt, as one picture (rig.ts)
  * shown by a single mesh. Out of Skills it is entered through the black hole (arrival.ts, config/skillsToProjects.ts): the same place, seen
- * from the far end of a passage, then from nearer and nearer, until every value is the page's own. Otherwise the camera never moves on its own and never follows the pointer; only gas and dust near the pointer give way.
+ * from the far end of a passage, then from nearer and nearer, until every value is the page's own. When a world is chosen the eye travels
+ * to it and back (visit.ts, config/projectStages.ts). Otherwise it never moves on its own and never follows the pointer; only gas and dust
+ * near the pointer give way.
  */
 export default function ProjectsScene() {
     const gl = useThree((s) => s.gl);
@@ -32,7 +39,7 @@ export default function ProjectsScene() {
     const camera = useThree((s) => s.camera);
     const quality = useExperience((s) => s.quality);
     const [rig, setRig] = useState<ProjectsRig | null>(null);
-    const run = useMemo(() => ({ touch: { x: 0, y: 0, k: 0 }, key: "", direct: false, primed: false }), []);
+    const run = useMemo(() => ({ touch: { x: 0, y: 0, k: 0 }, key: "", direct: false, primed: false, visit: null as VisitFrame | null, way: 0, calm: 1, lift: 0 }), []);
 
     useEffect(() => {
         const { from, to } = useExperience.getState();
@@ -41,13 +48,14 @@ export default function ProjectsScene() {
         projectsMotion.entrance = -1;
         projectsMotion.frozen = false;
         useProjects.setState({ entered: false });
+        resetVisit();
         const query = reviewParams();
         const at = Number(query?.get("projectsTime") ?? NaN);
         if (Number.isFinite(at)) {
             projectsMotion.frozen = true;
             projectsMotion.t = at;
         }
-        if (query) window.__projects = { motion: projectsMotion, prepare: projectsPrepareReport };
+        if (query) window.__projects = { motion: projectsMotion, prepare: projectsPrepareReport, visit: visitClock, state: useProjects };
         return () => {
             delete window.__projects;
         };
@@ -139,8 +147,38 @@ export default function ProjectsScene() {
         if (!rig.screen.visible && run.primed) return;
         run.primed = true;
         const dpr = gl.getPixelRatio();
+
+        // A visit to a world: its clock runs with the frames. With reduced motion nobody travels; the picture darkens and is the other one.
+        if (!reducedMotion) stepVisit(dt);
+        let dark = 0;
+        if (reducedMotion && (useProjects.getState().phase === "entering" || useProjects.getState().phase === "leaving")) {
+            visitClock.t += dt;
+            dark = smooth(visitClock.t / CUT);
+            if (visitClock.t >= CUT) useProjects.setState(useProjects.getState().phase === "entering" ? { phase: "inside", words: "showcase" } : { phase: "archive", project: null, words: "archive" });
+            run.lift = dark;
+        } else if (run.lift > 0) dark = run.lift = Math.max(0, run.lift - dt / CUT);
+        const { phase, project, words, hovered } = useProjects.getState();
+        const world = worldOf(project);
+        let speed = 0;
+        if (project && world && phase !== "archive") {
+            if (run.visit?.id !== world) run.visit = makeVisit(world, stageFor(project));
+            const V = run.visit;
+            visitAt(V, reducedMotion ? (phase === "entering" ? "entering" : "inside") : phase, reducedMotion ? 0 : visitClock.t);
+            // (On the way back the page has gone already: the way starts from where it stood, and leaves that behind by itself.)
+            if (phase !== "leaving") {
+                V.scroll = projectsDom.scroll / layout.s;
+                V.lower = projectsDom.stand === null ? 0 : layout.cy + (projectsDom.stand - height / 2) / layout.s - V.stage.platform.place[layout.mode].y;
+            }
+            speed = dt > 0 ? Math.min(1, Math.abs(V.way - run.way) / dt / 0.22) : 0;
+            run.way = V.way;
+        } else {
+            run.visit = null;
+            run.way = 0;
+        }
+        // The picture gives way behind words only while there are any.
+        run.calm += ((words === "none" ? 0 : 1) - run.calm) * (1 - Math.exp(-dt * 3));
         // A frozen clock (review) draws again only when something changed.
-        const key = M.frozen ? [alpha, M.t, width, height, dpr, projectsDom.quiet.length].join() : "";
+        const key = M.frozen ? [alpha, M.t, width, height, dpr, projectsDom.quiet.length, phase, visitClock.t, hovered, run.calm.toFixed(3)].join() : "";
         if (M.frozen && key === run.key) return;
         run.key = key;
         const frame: FrameState = {
@@ -151,11 +189,37 @@ export default function ProjectsScene() {
             eye: { back: 0, x: 0, y: 0, px: layout.cx, py: layout.cy },
             touch: T,
             alpha,
-            calm: 1,
+            calm: run.calm,
             quiet: projectsDom.quiet,
+            exposure: 1 - dark,
+            visit: run.visit,
+            speed,
+            hovered,
+            dt,
             ...(journey !== null ? arrivalAt(journey, layout) : null),
         };
         rig.draw(gl, frame);
+
+        // The buttons over the worlds go with them.
+        if (phase === "archive") {
+            for (const w of rig.system.worlds) {
+                const el = projectsDom.targets.get(w.id);
+                if (!el) continue;
+                const x = width / 2 + (w.x - layout.cx) * layout.s;
+                const y = height / 2 + (w.y - layout.cy) * layout.s;
+                const r = w.r * layout.s;
+                el.style.transform = `translate(${(x - r).toFixed(1)}px, ${(y - r).toFixed(1)}px)`;
+                el.style.width = el.style.height = `${(r * 2).toFixed(1)}px`;
+                el.style.zIndex = String(w.rank);
+                el.style.setProperty("--bx", `${(x - r).toFixed(1)}px`);
+                // Where its name goes: in the middle of what is seen of it.
+                const left = Math.max(x - r, 0);
+                const right = Math.min(x + r, width);
+                const foot = Math.min(y + r, height - 92);
+                el.style.setProperty("--nx", `${((left + right) / 2 - x + r).toFixed(1)}px`);
+                el.style.setProperty("--ny", `${(foot - y + r).toFixed(1)}px`);
+            }
+        }
     }, -40);
 
     if (!rig) return null;
@@ -169,6 +233,6 @@ export default function ProjectsScene() {
 declare global {
     interface Window {
         /** Review and development builds only: the chapter's state for the checks. */
-        __projects?: { motion: typeof projectsMotion; prepare: typeof projectsPrepareReport; rig?: ProjectsRig };
+        __projects?: { motion: typeof projectsMotion; prepare: typeof projectsPrepareReport; visit: typeof visitClock; state: typeof useProjects; rig?: ProjectsRig };
     }
 }
