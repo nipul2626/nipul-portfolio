@@ -74,6 +74,8 @@ void main() {
   vec4 fine = texture2D(uWeave, vec2(t * 0.7 - flow + seed * 1.7, y * 0.22 + seed));
   vec4 fine2 = texture2D(uWeave, vec2(t * 1.2 - flow * 1.7 + seed * 2.3, y * 0.36 + 0.5 + seed));
   float core = exp(-split * split * 30.0), veil = exp(-y * y * 2.2);
+  // It pours in from its far end (whole at uIn = 1).
+  float poured = smoothstep(0.0, 0.6, uIn * 1.6 - t) * smoothstep(0.0, 0.3, uIn);
   float ends = smoothstep(0.0, 0.16, t) * (1.0 - smoothstep(0.72, 1.0, t)) * (1.0 - smoothstep(0.7, 1.0, abs(vAt.y)));
   float threads = max(fine.x, fine2.x * 0.9) * (0.4 + slow.z) + 0.6 * fine.y * fine2.x;
   float strands = threads * 1.5 + fine.y * 0.55 + fine2.y * 0.35;
@@ -82,7 +84,7 @@ void main() {
   float gust = smoothstep(0.28, 0.72, slow.z) * 0.85 + 0.15;
   float light = 1.12 * core * strands * gust * (0.5 + 1.5 * core * vLook.z) + veil * strands * 0.24 + veil * 0.022 + fine.w * core * 2.2;
   float cool = clamp(1.0 - core * 1.3 + (fine2.z - 0.5) * 1.2, 0.0, 1.0);
-  gl_FragColor = vec4(fireLight(light * ends * vLook.y * 0.92, cool) * uIn, 0.0);
+  gl_FragColor = vec4(fireLight(light * ends * vLook.y * 0.92, cool) * poured, 0.0);
 }`,
     ...added,
 };
