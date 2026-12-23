@@ -4,6 +4,7 @@ import { useEffect } from "react";
 import { INPUT, TRANSITION_SKIP } from "@/config/about";
 import type { ChapterId } from "@/config/chapters";
 import { skipTransition, useExperience } from "./experience";
+import { useProjects } from "./projects";
 
 /**
  * Phase 4: scroll, swipe and keys as chapter triggers. A gesture is a trigger, not a scrubber: it calls the same `goTo` as the nav and
@@ -18,6 +19,7 @@ import { skipTransition, useExperience } from "./experience";
  *  - Phase 4C: Escape during a transition skips the rest of it (it finishes quickly, through every stage; skipTransition).
  *  - Where a chapter's own content scrolls (About on phones), a gesture changes chapter only when that content was already at its edge
  *    when the gesture began. It never fights the content's own scrolling.
+ *  - Inside a project, or on the way to it or back (state/projects.ts), nothing here changes chapters: its page scrolls, and Escape is its way back.
  *  - Listeners are passive; nothing calls preventDefault.
  */
 
@@ -36,6 +38,7 @@ function neighbour(direction: 1 | -1): ChapterId | null {
 function idle(): boolean {
     const s = useExperience.getState();
     if (s.intro !== "done" || s.from !== s.to) return false;
+    if (s.to === "projects" && useProjects.getState().phase !== "archive") return false;
     // The phone menu (TopNav) keeps its open state to itself; its button says whether it is open.
     if (document.querySelector('.menu-button[aria-expanded="true"]')) return false;
     return true;
