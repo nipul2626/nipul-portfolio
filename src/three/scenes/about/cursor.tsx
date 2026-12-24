@@ -51,5 +51,3 @@ export function AboutCursor() {
     return null;
 }
 
-
-//hii
