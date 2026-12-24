@@ -111,4 +111,3 @@ export function Effects() {
     return rig ? <primitive object={rig.lampMesh} /> : null;
 }
 
-//hii
