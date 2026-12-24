@@ -249,5 +249,3 @@ export function preparedPortrait(colour: THREE.Texture, data: THREE.Texture, cou
     );
 }
 
-
-//hii
