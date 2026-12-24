@@ -493,3 +493,5 @@ void main(){ float r=length(vP)*uHalf; float d2=r*r;
   add+=uE*pr*1.1*uK*vStrength;
   add*=uGain*(1.-smoothstep(0.85,1.0,length(vP)));
   vec3 s=l2s(1.-exp(-add)); gl_FragColor=vec4(s,1.); }`;
+
+//hii
